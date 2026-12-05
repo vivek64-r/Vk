@@ -49,3 +49,19 @@ val StatusError = Color(0xFFDC2626)
 val StatusErrorBg = Color(0xFFFEE2E2)
 val StatusInfo = Color(0xFF0284C7)
 val StatusInfoBg = Color(0xFFE0F2FE)
+
+// Creator Platform Brand Accents
+val YouTubeRed = Color(0xFFE53935)
+val YouTubeBg = Color(0xFFFFEBEE)
+val InstagramPink = Color(0xFFE1306C)
+val InstagramPurple = Color(0xFF833AB4)
+val InstagramOrange = Color(0xFFF77737)
+val InstagramBg = Color(0xFFFCE4EC)
+val FacebookBlue = Color(0xFF1877F2)
+val FacebookBg = Color(0xFFE3F2FD)
+
+// Creator Level Badge Accents
+val LevelBronze = Color(0xFFCD7F32)
+val LevelSilver = Color(0xFF64748B)
+val LevelGold = Color(0xFFD97706)
+val LevelPlatinum = Color(0xFF7C3AED)

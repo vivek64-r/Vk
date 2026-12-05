@@ -563,6 +563,9 @@ private fun ActiveWorkspaceShell(
                             2 -> WorkScreen(
                                 profile = profile,
                                 workViewModel = workViewModel,
+                                walletViewModel = walletViewModel,
+                                onOpenWallet = { selectedTab = 3 },
+                                onOpenSupport = { showSupportSheet = true },
                                 onShowToast = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
                             )
                             else -> WalletProfileScreen(

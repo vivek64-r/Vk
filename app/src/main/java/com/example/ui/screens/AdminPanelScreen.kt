@@ -90,6 +90,7 @@ import com.example.data.model.MemberStatus
 import com.example.data.model.PostReport
 import com.example.data.model.ReportStatus
 import com.example.data.model.SocialPost
+import com.example.data.model.SubmissionStatus
 import com.example.data.model.SupportTicket
 import com.example.data.model.TaskStatus
 import com.example.data.model.TicketStatus
@@ -150,6 +151,8 @@ fun AdminPanelScreen(
     val reportsState by adminViewModel.postReports.collectAsStateWithLifecycle()
     val auditState by adminViewModel.auditLogs.collectAsStateWithLifecycle()
     val postsState by feedViewModel.posts.collectAsStateWithLifecycle()
+    val campaignsState by workViewModel.campaigns.collectAsStateWithLifecycle()
+    val submissionsState by workViewModel.submissions.collectAsStateWithLifecycle()
     val tasksState by workViewModel.tasks.collectAsStateWithLifecycle()
     val creatorsState by workViewModel.creators.collectAsStateWithLifecycle()
     val targetsState by workViewModel.targets.collectAsStateWithLifecycle()
@@ -161,6 +164,8 @@ fun AdminPanelScreen(
     val reports = (reportsState as? UiState.Success)?.data ?: emptyList()
     val auditLogs = (auditState as? UiState.Success)?.data ?: emptyList()
     val posts = (postsState as? UiState.Success)?.data ?: emptyList()
+    val campaigns = (campaignsState as? UiState.Success)?.data ?: emptyList()
+    val submissions = (submissionsState as? UiState.Success)?.data ?: emptyList()
     val tasks = (tasksState as? UiState.Success)?.data ?: emptyList()
     val creators = (creatorsState as? UiState.Success)?.data ?: emptyList()
     val targets = (targetsState as? UiState.Success)?.data ?: emptyList()
@@ -170,7 +175,7 @@ fun AdminPanelScreen(
 
     var activeTab by remember { mutableStateOf(AdminTab.OVERVIEW) }
     var memberFilterSeed by remember { mutableStateOf("ALL") }
-    var workModeSeed by remember { mutableStateOf("BY_MEMBER") }
+    var workModeSeed by remember { mutableStateOf("CAMPAIGNS") }
     var workTaskFilterSeed by remember { mutableStateOf("ALL") }
     var paymentModeSeed by remember { mutableStateOf("WALLETS") }
     var systemModeSeed by remember { mutableStateOf("SUPPORT") }
@@ -184,7 +189,8 @@ fun AdminPanelScreen(
     var previewImage by remember { mutableStateOf<String?>(null) }
 
     val pendingMembersCount = members.count { it.statusEnum == MemberStatus.PENDING }
-    val submittedTasksCount = tasks.count { it.statusEnum == TaskStatus.SUBMITTED }
+    val submittedTasksCount = tasks.count { it.statusEnum == TaskStatus.SUBMITTED } +
+        submissions.count { it.statusEnum == SubmissionStatus.PENDING }
     val activeWithdrawalsCount = withdrawals.count {
         it.statusEnum in listOf(WithdrawalStatus.PENDING, WithdrawalStatus.APPROVED, WithdrawalStatus.PROCESSING)
     }
@@ -312,6 +318,8 @@ fun AdminPanelScreen(
                         AdminTab.WORK -> AdminWorkControlTab(
                             adminActor = adminActor,
                             members = members,
+                            campaigns = campaigns,
+                            submissions = submissions,
                             tasks = tasks,
                             creators = creators,
                             targets = targets,
@@ -319,7 +327,8 @@ fun AdminPanelScreen(
                             initialSubMode = workModeSeed,
                             initialTaskFilter = workTaskFilterSeed,
                             onInspectMember = { inspectingMember = it },
-                            onQuickAssignForMember = { m -> showAssignDialogFor = true to m }
+                            onQuickAssignForMember = { m -> showAssignDialogFor = true to m },
+                            onShowToast = onShowToast
                         )
 
                         AdminTab.PAYMENTS -> AdminPaymentsCenterTab(
@@ -368,6 +377,7 @@ fun AdminPanelScreen(
             memberWithdrawals = withdrawals.filter { it.memberUid == member.uid },
             memberTickets = supportTickets.filter { it.memberUid == member.uid },
             adminViewModel = adminViewModel,
+            workViewModel = workViewModel,
             onMessageMember = onMessageMember,
             onQuickAssignTask = { targetMem -> showAssignDialogFor = true to targetMem },
             onQuickPayWallet = { targetMem, w -> quickPayTarget = targetMem to w },

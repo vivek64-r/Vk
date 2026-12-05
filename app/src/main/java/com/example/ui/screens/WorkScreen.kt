@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -19,8 +20,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Assignment
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.CheckCircle
@@ -32,8 +35,10 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.TrackChanges
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -41,6 +46,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -50,16 +56,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.CreatorRecord
 import com.example.data.model.PersonalNote
+import com.example.data.model.SubmissionStatus
 import com.example.data.model.TargetPeriod
+import com.example.data.model.TaskCampaign
+import com.example.data.model.TaskCategory
+import com.example.data.model.TaskPlatform
 import com.example.data.model.TaskPriority
 import com.example.data.model.TaskStatus
+import com.example.data.model.TaskSubmission
 import com.example.data.model.UserProfile
+import com.example.data.model.Wallet
 import com.example.data.model.WorkTarget
 import com.example.data.model.WorkTask
 import com.example.ui.components.BadgeTone
@@ -70,18 +83,23 @@ import com.example.ui.components.SectionCard
 import com.example.ui.components.StatusPill
 import com.example.ui.components.formatDeadlineCountdown
 import com.example.ui.components.formatTimestamp
+import com.example.ui.theme.InstagramPink
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.StatusError
 import com.example.ui.theme.StatusInfo
 import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.StatusWarning
 import com.example.ui.viewmodel.UiState
+import com.example.ui.viewmodel.WalletViewModel
 import com.example.ui.viewmodel.WorkViewModel
 import java.util.Calendar
 
 enum class WorkSection(val label: String) {
+    CREATOR_HUB("Creator Tasks"),
+    SUBMISSIONS("My Submissions"),
+    REWARDS("Rewards & Referrals"),
     OVERVIEW("Overview"),
-    TASKS("Tasks"),
+    TASKS("Assigned Tasks"),
     CREATORS("Creators"),
     TARGETS("Targets"),
     HISTORY("History & Stats"),
@@ -92,20 +110,37 @@ enum class WorkSection(val label: String) {
 fun WorkScreen(
     profile: UserProfile,
     workViewModel: WorkViewModel,
+    walletViewModel: WalletViewModel,
+    onOpenWallet: () -> Unit,
+    onOpenSupport: () -> Unit,
     onShowToast: (String) -> Unit
 ) {
+    val campaignsState by workViewModel.campaigns.collectAsStateWithLifecycle()
+    val submissionsState by workViewModel.submissions.collectAsStateWithLifecycle()
+    val isBusy by workViewModel.isBusy.collectAsStateWithLifecycle()
+    val walletState by walletViewModel.myWallet.collectAsStateWithLifecycle()
+    val txState by walletViewModel.transactions.collectAsStateWithLifecycle()
     val tasksState by workViewModel.tasks.collectAsStateWithLifecycle()
     val creatorsState by workViewModel.creators.collectAsStateWithLifecycle()
     val targetsState by workViewModel.targets.collectAsStateWithLifecycle()
     val notesState by workViewModel.personalNotes.collectAsStateWithLifecycle()
 
-    var activeSection by remember { mutableStateOf(WorkSection.OVERVIEW) }
+    var activeSection by remember { mutableStateOf(WorkSection.CREATOR_HUB) }
     var selectedTask by remember { mutableStateOf<WorkTask?>(null) }
+    var submitTargetCampaign by remember { mutableStateOf<TaskCampaign?>(null) }
+    var showRewardChartDialog by remember { mutableStateOf(false) }
+    var showSocialProfileDialog by remember { mutableStateOf(false) }
 
+    val campaigns = (campaignsState as? UiState.Success)?.data ?: emptyList()
+    val submissions = (submissionsState as? UiState.Success)?.data ?: emptyList()
+    val wallet = (walletState as? UiState.Success)?.data ?: Wallet(memberUid = profile.uid, memberCode = profile.memberCode)
+    val transactions = (txState as? UiState.Success)?.data ?: emptyList()
     val tasks = (tasksState as? UiState.Success)?.data ?: emptyList()
     val creators = (creatorsState as? UiState.Success)?.data ?: emptyList()
     val targets = (targetsState as? UiState.Success)?.data ?: emptyList()
     val notes = (notesState as? UiState.Success)?.data ?: emptyList()
+
+    val pendingSubmissionsCount = submissions.count { it.statusEnum == SubmissionStatus.PENDING }
 
     Column(modifier = Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp) {
@@ -117,10 +152,15 @@ fun WorkScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 WorkSection.entries.forEach { sec ->
+                    val label = if (sec == WorkSection.SUBMISSIONS && pendingSubmissionsCount > 0) {
+                        "${sec.label} ($pendingSubmissionsCount)"
+                    } else {
+                        sec.label
+                    }
                     FilterChip(
                         selected = activeSection == sec,
                         onClick = { activeSection = sec },
-                        label = { Text(sec.label) },
+                        label = { Text(label) },
                         modifier = Modifier.testTag("work_tab_${sec.name.lowercase()}")
                     )
                 }
@@ -128,63 +168,156 @@ fun WorkScreen(
         }
 
         Box(modifier = Modifier.weight(1f).widthIn(max = 760.dp).fillMaxWidth()) {
-            when (tasksState) {
-                is UiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
-                is UiState.Error -> EmptyStateView("Unable to load work data", (tasksState as UiState.Error).message)
-                is UiState.Success -> {
-                    when (activeSection) {
-                        WorkSection.OVERVIEW -> WorkOverviewPane(
-                            tasks = tasks,
-                            targets = targets,
-                            creators = creators,
-                            onSelectTask = {
-                                workViewModel.selectTaskForComments(it.id)
-                                selectedTask = it
-                            },
-                            onJumpSection = { activeSection = it }
-                        )
-                        WorkSection.TASKS -> TasksManagementPane(
-                            tasks = tasks,
-                            onSelectTask = {
-                                workViewModel.selectTaskForComments(it.id)
-                                selectedTask = it
-                            },
-                            onToggleSave = { task ->
-                                workViewModel.toggleTaskFlags(task.id, !task.isSaved, task.isImportant)
-                            },
-                            onToggleImportant = { task ->
-                                workViewModel.toggleTaskFlags(task.id, task.isSaved, !task.isImportant)
-                            }
-                        )
-                        WorkSection.CREATORS -> CreatorsRegisterPane(
+            when (activeSection) {
+                WorkSection.CREATOR_HUB -> {
+                    when (campaignsState) {
+                        is UiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                        is UiState.Error -> EmptyStateView("Unable to load creator tasks", (campaignsState as UiState.Error).message)
+                        is UiState.Success -> CreatorTasksHubPane(
                             profile = profile,
-                            creators = creators,
-                            workViewModel = workViewModel
-                        )
-                        WorkSection.TARGETS -> TargetsPane(targets = targets)
-                        WorkSection.HISTORY -> HistoryAndAnalyticsPane(
-                            profile = profile,
-                            tasks = tasks,
-                            targets = targets,
-                            creators = creators,
+                            wallet = wallet,
+                            campaigns = campaigns,
+                            submissions = submissions,
+                            onSelectCampaign = { submitTargetCampaign = it },
+                            onShowRewardChart = { showRewardChartDialog = true },
+                            onEditSocialHandles = { showSocialProfileDialog = true },
+                            onOpenWallet = onOpenWallet,
+                            onOpenSupport = onOpenSupport,
                             onShowToast = onShowToast
                         )
-                        WorkSection.CALENDAR_TOOLS -> CalendarAndToolsPane(
-                            tasks = tasks,
-                            targets = targets,
-                            notes = notes,
-                            workViewModel = workViewModel,
-                            onSelectTask = {
-                                workViewModel.selectTaskForComments(it.id)
-                                selectedTask = it
-                            }
+                    }
+                }
+                WorkSection.SUBMISSIONS -> {
+                    when (submissionsState) {
+                        is UiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                        is UiState.Error -> EmptyStateView("Unable to load submissions", (submissionsState as UiState.Error).message)
+                        is UiState.Success -> MySubmissionsPane(
+                            submissions = submissions,
+                            onShowToast = onShowToast
                         )
+                    }
+                }
+                WorkSection.REWARDS -> RewardsReferralsAndReportsPane(
+                    profile = profile,
+                    wallet = wallet,
+                    submissions = submissions,
+                    transactions = transactions,
+                    isBusy = isBusy,
+                    onClaimReferral = { code, onDone -> workViewModel.claimReferralCode(code, onDone) },
+                    onOpenWallet = onOpenWallet,
+                    onShowToast = onShowToast
+                )
+                else -> {
+                    when (tasksState) {
+                        is UiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                        is UiState.Error -> EmptyStateView("Unable to load work data", (tasksState as UiState.Error).message)
+                        is UiState.Success -> {
+                            when (activeSection) {
+                                WorkSection.OVERVIEW -> WorkOverviewPane(
+                                    tasks = tasks,
+                                    targets = targets,
+                                    creators = creators,
+                                    onSelectTask = {
+                                        workViewModel.selectTaskForComments(it.id)
+                                        selectedTask = it
+                                    },
+                                    onJumpSection = { activeSection = it }
+                                )
+                                WorkSection.TASKS -> TasksManagementPane(
+                                    tasks = tasks,
+                                    onSelectTask = {
+                                        workViewModel.selectTaskForComments(it.id)
+                                        selectedTask = it
+                                    },
+                                    onToggleSave = { task ->
+                                        workViewModel.toggleTaskFlags(task.id, !task.isSaved, task.isImportant)
+                                    },
+                                    onToggleImportant = { task ->
+                                        workViewModel.toggleTaskFlags(task.id, task.isSaved, !task.isImportant)
+                                    }
+                                )
+                                WorkSection.CREATORS -> CreatorsRegisterPane(
+                                    profile = profile,
+                                    creators = creators,
+                                    workViewModel = workViewModel
+                                )
+                                WorkSection.TARGETS -> TargetsPane(targets = targets)
+                                WorkSection.HISTORY -> HistoryAndAnalyticsPane(
+                                    profile = profile,
+                                    tasks = tasks,
+                                    targets = targets,
+                                    creators = creators,
+                                    onShowToast = onShowToast
+                                )
+                                WorkSection.CALENDAR_TOOLS -> CalendarAndToolsPane(
+                                    tasks = tasks,
+                                    targets = targets,
+                                    notes = notes,
+                                    workViewModel = workViewModel,
+                                    onSelectTask = {
+                                        workViewModel.selectTaskForComments(it.id)
+                                        selectedTask = it
+                                    }
+                                )
+                                else -> Unit
+                            }
+                        }
                     }
                 }
             }
         }
+    }
+
+    submitTargetCampaign?.let { campaign ->
+        SubmitTaskLinkDialog(
+            campaign = campaign,
+            profile = profile,
+            existingSubmissions = submissions,
+            isBusy = isBusy,
+            onSubmit = { url ->
+                workViewModel.submitCampaignLink(campaign, url) {
+                    submitTargetCampaign = null
+                }
+            },
+            onDismiss = { submitTargetCampaign = null }
+        )
+    }
+
+    if (showRewardChartDialog) {
+        AlertDialog(
+            onDismissRequest = { showRewardChartDialog = false },
+            title = { Text("Instagram Story Rewards") },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    InstagramRewardChartCard(
+                        verifiedFollowers = profile.verifiedFollowers,
+                        followersVerified = profile.followersVerified
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showRewardChartDialog = false }) { Text("Close") }
+            }
+        )
+    }
+
+    if (showSocialProfileDialog) {
+        CreatorSocialProfileDialog(
+            profile = profile,
+            isBusy = isBusy,
+            onSave = { ig, yt, fb ->
+                workViewModel.updateCreatorSocialLinks(ig, yt, fb) {
+                    showSocialProfileDialog = false
+                }
+            },
+            onDismiss = { showSocialProfileDialog = false }
+        )
     }
 
     val openTask = selectedTask?.let { cur -> tasks.firstOrNull { it.id == cur.id } ?: cur }
@@ -201,6 +334,171 @@ fun WorkScreen(
                 selectedTask = null
             }
         )
+    }
+}
+
+@Composable
+private fun CreatorTasksHubPane(
+    profile: UserProfile,
+    wallet: Wallet,
+    campaigns: List<TaskCampaign>,
+    submissions: List<TaskSubmission>,
+    onSelectCampaign: (TaskCampaign) -> Unit,
+    onShowRewardChart: () -> Unit,
+    onEditSocialHandles: () -> Unit,
+    onOpenWallet: () -> Unit,
+    onOpenSupport: () -> Unit,
+    onShowToast: (String) -> Unit
+) {
+    var selectedPlatform by remember { mutableStateOf<TaskPlatform?>(null) }
+    var selectedCategory by remember { mutableStateOf<TaskCategory?>(null) }
+
+    val availableCategories = remember(selectedPlatform) {
+        selectedPlatform?.supportedCategories() ?: TaskCategory.entries
+    }
+
+    val filteredCampaigns = remember(campaigns, selectedPlatform, selectedCategory) {
+        campaigns.filter { c ->
+            (selectedPlatform == null || c.platformEnum == selectedPlatform) &&
+                (selectedCategory == null || c.categoryEnum == selectedCategory)
+        }
+    }
+
+    val latestSubmissionByCampaign = remember(submissions) {
+        submissions.groupBy { it.campaignId }.mapValues { (_, list) ->
+            list.maxByOrNull { it.createdAt?.seconds ?: 0L }
+        }
+    }
+
+    LazyColumn(
+        contentPadding = PaddingValues(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            CreatorDashboardHeroCard(
+                profile = profile,
+                wallet = wallet,
+                submissions = submissions,
+                onEditSocialHandles = onEditSocialHandles,
+                onOpenWallet = onOpenWallet,
+                onOpenSupport = onOpenSupport
+            )
+        }
+
+        // Platform selector row with vibrant platform colors
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Choose Any Task (${filteredCampaigns.size} Live)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(99.dp),
+                        color = InstagramPink.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, InstagramPink.copy(alpha = 0.35f)),
+                        modifier = Modifier.clickable { onShowRewardChart() }.testTag("open_ig_chart_pill")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = InstagramPink, modifier = Modifier.size(14.dp))
+                            Text("IG Chart", style = MaterialTheme.typography.labelSmall, color = InstagramPink, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = selectedPlatform == null,
+                        onClick = {
+                            selectedPlatform = null
+                            selectedCategory = null
+                        },
+                        label = { Text("All (${campaigns.size})") },
+                        modifier = Modifier.testTag("platform_filter_all")
+                    )
+                    TaskPlatform.entries.forEach { platform ->
+                        val count = campaigns.count { it.platformEnum == platform }
+                        val accent = platformAccentColor(platform)
+                        FilterChip(
+                            selected = selectedPlatform == platform,
+                            onClick = {
+                                selectedPlatform = platform
+                                if (selectedCategory != null && selectedCategory !in platform.supportedCategories()) {
+                                    selectedCategory = null
+                                }
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = platformIcon(platform),
+                                    contentDescription = platform.displayName,
+                                    tint = if (selectedPlatform == platform) Color.White else accent,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = { Text("${platform.displayName} ($count)") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = accent,
+                                selectedLabelColor = Color.White,
+                                selectedLeadingIconColor = Color.White
+                            ),
+                            modifier = Modifier.testTag("platform_filter_${platform.name.lowercase()}")
+                        )
+                    }
+                }
+
+                // Category filter chips
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = selectedCategory == null,
+                        onClick = { selectedCategory = null },
+                        label = { Text("All Categories") }
+                    )
+                    availableCategories.forEach { cat ->
+                        FilterChip(
+                            selected = selectedCategory == cat,
+                            onClick = { selectedCategory = cat },
+                            label = { Text(cat.displayName) },
+                            modifier = Modifier.testTag("category_filter_${cat.name.lowercase()}")
+                        )
+                    }
+                }
+            }
+        }
+
+        if (filteredCampaigns.isEmpty()) {
+            item {
+                EmptyStateView(
+                    title = "No live tasks in this category",
+                    subtitle = "Switch platforms or check back soon — new YouTube, Instagram, and Facebook creator tasks appear here automatically."
+                )
+            }
+        } else {
+            items(filteredCampaigns, key = { it.id }) { campaign ->
+                CreatorCampaignCard(
+                    campaign = campaign,
+                    profile = profile,
+                    mySubmission = latestSubmissionByCampaign[campaign.id],
+                    onSubmitClick = { onSelectCampaign(campaign) },
+                    onShowRewardChart = onShowRewardChart,
+                    onShowToast = onShowToast
+                )
+            }
+        }
     }
 }
 

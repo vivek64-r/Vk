@@ -1,6 +1,11 @@
 package com.example
 
 import com.example.data.model.AppTimestamp
+import com.example.data.model.CreatorLevel
+import com.example.data.model.CreatorLevelCalculator
+import com.example.data.model.InstagramStoryRewardChart
+import com.example.data.model.TaskLinkValidator
+import com.example.data.model.TaskPlatform
 import com.example.data.repository.PasswordCryptoHelper
 import com.example.data.repository.SupabaseRestClient
 import com.example.data.repository.SupabaseStorageHelper
@@ -107,5 +112,45 @@ class ExampleUnitTest {
         objectPath = "posts/u1/img.jpg"
       )
     )
+  }
+
+  @Test
+  fun instagramStoryRewardChartMatchesAllEightTiers() {
+    assertEquals(15L, InstagramStoryRewardChart.rewardForFollowers(0))
+    assertEquals(15L, InstagramStoryRewardChart.rewardForFollowers(500))
+    assertEquals(25L, InstagramStoryRewardChart.rewardForFollowers(501))
+    assertEquals(25L, InstagramStoryRewardChart.rewardForFollowers(1_000))
+    assertEquals(100L, InstagramStoryRewardChart.rewardForFollowers(1_001))
+    assertEquals(100L, InstagramStoryRewardChart.rewardForFollowers(5_000))
+    assertEquals(500L, InstagramStoryRewardChart.rewardForFollowers(5_001))
+    assertEquals(500L, InstagramStoryRewardChart.rewardForFollowers(10_000))
+    assertEquals(1_000L, InstagramStoryRewardChart.rewardForFollowers(10_001))
+    assertEquals(1_000L, InstagramStoryRewardChart.rewardForFollowers(50_000))
+    assertEquals(10_000L, InstagramStoryRewardChart.rewardForFollowers(50_001))
+    assertEquals(10_000L, InstagramStoryRewardChart.rewardForFollowers(100_000))
+    assertEquals(35_000L, InstagramStoryRewardChart.rewardForFollowers(100_001))
+    assertEquals(35_000L, InstagramStoryRewardChart.rewardForFollowers(500_000))
+    assertEquals(50_000L, InstagramStoryRewardChart.rewardForFollowers(500_001))
+    assertEquals(50_000L, InstagramStoryRewardChart.rewardForFollowers(1_000_000))
+  }
+
+  @Test
+  fun taskLinkValidatorNormalizesDuplicatesAndValidatesPlatforms() {
+    val a = TaskLinkValidator.normalizeLink("https://www.Instagram.com/reel/AbC123/?igsh=xyz")
+    val b = TaskLinkValidator.normalizeLink("http://instagram.com/reel/AbC123/")
+    assertEquals(a, b)
+    assertNull(TaskLinkValidator.validatePlatformLink(TaskPlatform.YOUTUBE, "https://youtu.be/dQw4w9WgXcQ"))
+    assertNotNull(TaskLinkValidator.validatePlatformLink(TaskPlatform.YOUTUBE, "https://instagram.com/reel/123"))
+    assertNull(TaskLinkValidator.validatePlatformLink(TaskPlatform.INSTAGRAM, "https://www.instagram.com/stories/user/123"))
+    assertNull(TaskLinkValidator.validatePlatformLink(TaskPlatform.FACEBOOK, "https://fb.watch/abc123/"))
+    assertNotNull(TaskLinkValidator.validatePlatformLink(TaskPlatform.FACEBOOK, "https://youtube.com/watch?v=abc"))
+  }
+
+  @Test
+  fun creatorLevelCalculatorEvaluatesAllFourTiers() {
+    assertEquals(CreatorLevel.BRONZE, CreatorLevelCalculator.evaluate(0, 0).level)
+    assertEquals(CreatorLevel.SILVER, CreatorLevelCalculator.evaluate(5, 500).level)
+    assertEquals(CreatorLevel.GOLD, CreatorLevelCalculator.evaluate(15, 5_000).level)
+    assertEquals(CreatorLevel.PLATINUM, CreatorLevelCalculator.evaluate(40, 25_000).level)
   }
 }

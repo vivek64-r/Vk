@@ -564,6 +564,20 @@ private fun WithdrawalFormCard(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        Spacer(Modifier.height(8.dp))
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = StatusSuccess.copy(alpha = 0.1f),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = "Fast Payout Target: Payments are targeted within 5 hours after approval. Task rewards credit only after verification.",
+                style = MaterialTheme.typography.labelSmall,
+                color = StatusSuccess,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+            )
+        }
         Spacer(Modifier.height(10.dp))
         OutlinedTextField(
             value = amountText,

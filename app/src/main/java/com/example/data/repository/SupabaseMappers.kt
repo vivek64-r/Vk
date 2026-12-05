@@ -15,7 +15,9 @@ import com.example.data.model.PostLike
 import com.example.data.model.PostReport
 import com.example.data.model.SocialPost
 import com.example.data.model.SupportTicket
+import com.example.data.model.TaskCampaign
 import com.example.data.model.TaskComment
+import com.example.data.model.TaskSubmission
 import com.example.data.model.UserProfile
 import com.example.data.model.Wallet
 import com.example.data.model.WalletTransaction
@@ -81,6 +83,12 @@ internal fun JSONObject.toUserProfile(): UserProfile = UserProfile(
     canPost = optBoolean("can_post", true),
     totalCreators = optLong("total_creators", 0L),
     totalCompletedWork = optLong("total_completed_work", 0L),
+    verifiedFollowers = optLong("verified_followers", 0L),
+    followersVerified = optBoolean("followers_verified", false),
+    youtubeChannelUrl = optNullableStr("youtube_channel_url"),
+    facebookProfileUrl = optNullableStr("facebook_profile_url"),
+    referredByCode = optNullableStr("referred_by_code"),
+    referralCount = optLong("referral_count", 0L),
     devices = optStringList("devices"),
     notifyPosts = optBoolean("notify_posts", true),
     notifyWork = optBoolean("notify_work", true),
@@ -351,4 +359,45 @@ internal fun JSONObject.toAuditLog(): AuditLog = AuditLog(
     targetId = optStr("target_id"),
     details = optStr("details"),
     createdAt = optTs("created_at")
+)
+
+internal fun JSONObject.toTaskCampaign(): TaskCampaign = TaskCampaign(
+    id = optStr("id"),
+    campaignCode = optStr("campaign_code", "CT1001"),
+    platform = optStr("platform", "INSTAGRAM"),
+    category = optStr("category", "STORY_TASK"),
+    title = optStr("title"),
+    instructions = optStr("instructions"),
+    videoUrl = optNullableStr("video_url"),
+    rewardAmount = optLong("reward_amount", 0L),
+    useFollowerChart = optBoolean("use_follower_chart", false),
+    enabled = optBoolean("enabled", true),
+    deadlineAt = optTs("deadline_at"),
+    createdByUid = optStr("created_by_uid"),
+    createdAt = optTs("created_at"),
+    updatedAt = optTs("updated_at")
+)
+
+internal fun JSONObject.toTaskSubmission(): TaskSubmission = TaskSubmission(
+    id = optStr("id"),
+    submissionCode = optStr("submission_code", "SB1001"),
+    campaignId = optStr("campaign_id"),
+    campaignCode = optStr("campaign_code"),
+    campaignTitle = optStr("campaign_title"),
+    platform = optStr("platform", "INSTAGRAM"),
+    category = optStr("category", "STORY_TASK"),
+    creatorUid = optStr("creator_uid"),
+    creatorCode = optStr("creator_code"),
+    creatorName = optStr("creator_name"),
+    submittedLink = optStr("submitted_link"),
+    normalizedLink = optStr("normalized_link"),
+    verifiedFollowersSnapshot = optLong("verified_followers_snapshot", 0L),
+    calculatedReward = optLong("calculated_reward", 0L),
+    status = optStr("status", "PENDING"),
+    adminRemarks = optNullableStr("admin_remarks"),
+    rejectionReason = optNullableStr("rejection_reason"),
+    reviewedByUid = optNullableStr("reviewed_by_uid"),
+    reviewedAt = optTs("reviewed_at"),
+    createdAt = optTs("created_at"),
+    updatedAt = optTs("updated_at")
 )

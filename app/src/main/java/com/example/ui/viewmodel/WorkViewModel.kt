@@ -2,20 +2,24 @@ package com.example.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.model.AppTimestamp
 import com.example.data.model.CreatorContactStatus
 import com.example.data.model.CreatorRecord
 import com.example.data.model.PersonalNote
 import com.example.data.model.TargetPeriod
 import com.example.data.model.TargetScope
+import com.example.data.model.TaskCampaign
+import com.example.data.model.TaskCategory
 import com.example.data.model.TaskComment
+import com.example.data.model.TaskPlatform
 import com.example.data.model.TaskPriority
 import com.example.data.model.TaskStatus
+import com.example.data.model.TaskSubmission
 import com.example.data.model.UserProfile
 import com.example.data.model.WorkTarget
 import com.example.data.model.WorkTask
 import com.example.data.repository.WorkRepository
 import com.example.data.repository.extractFirestoreMessage
-import com.example.data.model.AppTimestamp
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,6 +42,22 @@ class WorkViewModel(
 
     private val _isAdminMode = MutableStateFlow(false)
     private val _activeTaskForComments = MutableStateFlow<String?>(null)
+    private val _isBusy = MutableStateFlow(false)
+    val isBusy: StateFlow<Boolean> = _isBusy
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val campaigns: StateFlow<UiState<List<TaskCampaign>>> = _isAdminMode
+        .flatMapLatest { isAdmin ->
+            workRepo.observeCampaigns(isAdmin).asUiState("Failed to load creator tasks")
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(0L), UiState.Loading)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val submissions: StateFlow<UiState<List<TaskSubmission>>> = _isAdminMode
+        .flatMapLatest { isAdmin ->
+            workRepo.observeSubmissions(currentUserId, isAdmin).asUiState("Failed to load task submissions")
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(0L), UiState.Loading)
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val tasks: StateFlow<UiState<List<WorkTask>>> = _isAdminMode
@@ -254,6 +274,151 @@ class WorkViewModel(
                     onDone()
                 }
                 .onFailure { _events.tryEmit(extractFirestoreMessage(it, "Could not save target")) }
+        }
+    }
+
+    // --- ADVANCED CREATOR TASK CAMPAIGNS & SUBMISSIONS ---
+
+    fun submitCampaignLink(campaign: TaskCampaign, rawLink: String, onDone: () -> Unit) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                workRepo.submitCampaignLink(campaign, rawLink)
+                    .onSuccess { code ->
+                        _events.tryEmit("Link submitted ($code)! Review is pending.")
+                        onDone()
+                    }
+                    .onFailure { _events.tryEmit(extractFirestoreMessage(it, "Submission failed")) }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun claimReferralCode(code: String, onDone: () -> Unit) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                workRepo.claimReferralCode(code)
+                    .onSuccess { linked ->
+                        _events.tryEmit("Referral code $linked applied!")
+                        onDone()
+                    }
+                    .onFailure { _events.tryEmit(extractFirestoreMessage(it, "Could not apply referral code")) }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun updateCreatorSocialLinks(
+        instagramHandle: String?,
+        youtubeUrl: String?,
+        facebookUrl: String?,
+        onDone: () -> Unit
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                workRepo.updateCreatorSocialLinks(currentUserId, instagramHandle, youtubeUrl, facebookUrl)
+                    .onSuccess {
+                        _events.tryEmit("Creator social links saved!")
+                        onDone()
+                    }
+                    .onFailure { _events.tryEmit(extractFirestoreMessage(it, "Could not update social links")) }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun adminSaveCampaign(
+        adminActor: UserProfile,
+        platform: TaskPlatform,
+        category: TaskCategory,
+        title: String,
+        instructions: String,
+        videoUrl: String?,
+        rewardAmount: Long,
+        useFollowerChart: Boolean,
+        enabled: Boolean,
+        deadlineAt: AppTimestamp?,
+        existingCampaignId: String? = null,
+        onDone: () -> Unit
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                workRepo.adminSaveCampaign(
+                    adminActor, platform, category, title, instructions, videoUrl,
+                    rewardAmount, useFollowerChart, enabled, deadlineAt, existingCampaignId
+                )
+                    .onSuccess {
+                        _events.tryEmit(if (existingCampaignId == null) "New ${platform.displayName} task published!" else "Task updated!")
+                        onDone()
+                    }
+                    .onFailure { _events.tryEmit(extractFirestoreMessage(it, "Failed to save task")) }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun adminToggleCampaignEnabled(adminActor: UserProfile, campaign: TaskCampaign, enabled: Boolean) {
+        viewModelScope.launch {
+            workRepo.adminToggleCampaignEnabled(adminActor, campaign, enabled)
+                .onSuccess { _events.tryEmit("${campaign.campaignCode} ${if (enabled) "enabled" else "paused"}") }
+                .onFailure { _events.tryEmit(extractFirestoreMessage(it, "Could not update status")) }
+        }
+    }
+
+    fun adminDeleteCampaign(adminActor: UserProfile, campaign: TaskCampaign) {
+        viewModelScope.launch {
+            workRepo.adminDeleteCampaign(adminActor, campaign)
+                .onSuccess { _events.tryEmit("Deleted ${campaign.campaignCode}") }
+                .onFailure { _events.tryEmit(extractFirestoreMessage(it, "Could not delete task")) }
+        }
+    }
+
+    fun adminReviewSubmission(
+        submission: TaskSubmission,
+        approve: Boolean,
+        finalReward: Long?,
+        remarks: String,
+        rejectionReason: String,
+        onDone: () -> Unit
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                workRepo.adminReviewSubmission(submission.id, approve, finalReward, remarks, rejectionReason)
+                    .onSuccess {
+                        _events.tryEmit(
+                            if (approve) "Approved ${submission.submissionCode} & credited ₹${finalReward ?: submission.calculatedReward}"
+                            else "Rejected ${submission.submissionCode}"
+                        )
+                        onDone()
+                    }
+                    .onFailure { _events.tryEmit(extractFirestoreMessage(it, "Review action failed")) }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun adminVerifyFollowers(targetMemberCode: String, targetUid: String, followers: Long, verified: Boolean, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                workRepo.adminVerifyMemberFollowers(targetUid, followers, verified)
+                    .onSuccess {
+                        _events.tryEmit("Updated followers for $targetMemberCode ($followers)")
+                        onDone()
+                    }
+                    .onFailure { _events.tryEmit(extractFirestoreMessage(it, "Could not verify followers")) }
+            } finally {
+                _isBusy.value = false
+            }
         }
     }
 }

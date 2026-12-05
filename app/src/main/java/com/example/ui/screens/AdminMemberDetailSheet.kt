@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.AccountBalanceWallet
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.SupportAgent
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.WorkOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -62,7 +64,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.input.KeyboardType
+import com.example.data.model.CreatorLevelCalculator
 import com.example.data.model.CreatorRecord
+import com.example.data.model.InstagramStoryRewardChart
 import com.example.data.model.MemberRole
 import com.example.data.model.MemberStatus
 import com.example.data.model.SupportTicket
@@ -84,11 +89,13 @@ import com.example.ui.components.SectionCard
 import com.example.ui.components.StatusPill
 import com.example.ui.components.formatDeadlineCountdown
 import com.example.ui.components.formatTimestamp
+import com.example.ui.theme.InstagramPink
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.StatusError
 import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.StatusWarning
 import com.example.ui.viewmodel.AdminViewModel
+import com.example.ui.viewmodel.WorkViewModel
 
 private enum class MemberInspectSection(val label: String) {
     OVERVIEW("Overview"),
@@ -110,6 +117,7 @@ fun AdminMemberDetailSheet(
     memberWithdrawals: List<WithdrawalRequest>,
     memberTickets: List<SupportTicket>,
     adminViewModel: AdminViewModel,
+    workViewModel: WorkViewModel,
     onMessageMember: (String) -> Unit,
     onQuickAssignTask: (UserProfile) -> Unit,
     onQuickPayWallet: (UserProfile, Wallet) -> Unit,
@@ -589,6 +597,71 @@ fun AdminMemberDetailSheet(
                                     enabled = fullName.trim().isNotEmpty() && memberCode.trim().length >= 3,
                                     modifier = Modifier.fillMaxWidth()
                                 ) { Text("Save Member Changes") }
+                            }
+
+                            SectionCard {
+                                var followersText by remember(member.uid, member.verifiedFollowers) {
+                                    mutableStateOf(member.verifiedFollowers.toString())
+                                }
+                                var followersVerified by remember(member.uid, member.followersVerified) {
+                                    mutableStateOf(member.followersVerified)
+                                }
+                                val previewFollowers = followersText.toLongOrNull() ?: 0L
+                                val previewReward = InstagramStoryRewardChart.rewardForFollowers(previewFollowers)
+
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Icon(Icons.Filled.Verified, contentDescription = null, tint = InstagramPink, modifier = Modifier.size(18.dp))
+                                    Text("Creator Follower Verification", style = MaterialTheme.typography.titleMedium)
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                if (!member.instagramHandle.isNullOrBlank()) {
+                                    InfoLine("Instagram", member.instagramHandle)
+                                }
+                                if (!member.youtubeChannelUrl.isNullOrBlank()) {
+                                    InfoLine("YouTube", member.youtubeChannelUrl)
+                                }
+                                if (!member.facebookProfileUrl.isNullOrBlank()) {
+                                    InfoLine("Facebook", member.facebookProfileUrl)
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                OutlinedTextField(
+                                    value = followersText,
+                                    onValueChange = { followersText = it.filter { ch -> ch.isDigit() } },
+                                    label = { Text("Verified Follower Count") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column {
+                                        Text("Followers Verified Badge", style = MaterialTheme.typography.bodyMedium)
+                                        Text(
+                                            "IG Story Tier: ₹${CreatorLevelCalculator.formatInr(previewReward)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontFamily = JetBrainsMonoFamily,
+                                            color = StatusSuccess,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    Switch(checked = followersVerified, onCheckedChange = { followersVerified = it })
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                Button(
+                                    onClick = {
+                                        workViewModel.adminVerifyFollowers(
+                                            targetMemberCode = member.memberCode,
+                                            targetUid = member.uid,
+                                            followers = previewFollowers,
+                                            verified = followersVerified
+                                        )
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text("Save & Verify Followers") }
                             }
 
                             SectionCard {

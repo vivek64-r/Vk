@@ -471,6 +471,10 @@ BEGIN
         NEW.member_code := OLD.member_code;
         NEW.total_creators := OLD.total_creators;
         NEW.total_completed_work := OLD.total_completed_work;
+        NEW.verified_followers := OLD.verified_followers;
+        NEW.followers_verified := OLD.followers_verified;
+        NEW.referred_by_code := OLD.referred_by_code;
+        NEW.referral_count := OLD.referral_count;
     END IF;
     NEW.updated_at := now();
     RETURN NEW;
@@ -1676,3 +1680,461 @@ CREATE POLICY "yteem_media_app_upload" ON storage.objects
 DROP POLICY IF EXISTS "yteem_media_app_update" ON storage.objects;
 CREATE POLICY "yteem_media_app_update" ON storage.objects
     FOR UPDATE USING (bucket_id = 'yteem-media');
+
+-- ----------------------------------------------------------------------------
+-- 7. ADVANCED CREATOR TASK & EARNING SYSTEM (YouTube, Instagram, Facebook)
+--    100% Idempotent — safe to run on existing databases with zero data loss
+-- ----------------------------------------------------------------------------
+
+ALTER TABLE public.yteem_users ADD COLUMN IF NOT EXISTS verified_followers bigint NOT NULL DEFAULT 0 CHECK (verified_followers >= 0);
+ALTER TABLE public.yteem_users ADD COLUMN IF NOT EXISTS followers_verified boolean NOT NULL DEFAULT false;
+ALTER TABLE public.yteem_users ADD COLUMN IF NOT EXISTS youtube_channel_url text;
+ALTER TABLE public.yteem_users ADD COLUMN IF NOT EXISTS facebook_profile_url text;
+ALTER TABLE public.yteem_users ADD COLUMN IF NOT EXISTS referred_by_code text;
+ALTER TABLE public.yteem_users ADD COLUMN IF NOT EXISTS referral_count bigint NOT NULL DEFAULT 0 CHECK (referral_count >= 0);
+
+CREATE TABLE IF NOT EXISTS public.yteem_task_campaigns (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    campaign_code text NOT NULL,
+    platform text NOT NULL CHECK (platform IN ('YOUTUBE', 'INSTAGRAM', 'FACEBOOK')),
+    category text NOT NULL CHECK (category IN ('VIDEO_TASK', 'STORY_TASK', 'REEL_TASK')),
+    title text NOT NULL,
+    instructions text NOT NULL DEFAULT '',
+    video_url text,
+    reward_amount bigint NOT NULL DEFAULT 0 CHECK (reward_amount >= 0),
+    use_follower_chart boolean NOT NULL DEFAULT false,
+    enabled boolean NOT NULL DEFAULT true,
+    deadline_at timestamptz,
+    created_by_uid text NOT NULL DEFAULT 'admin_owner_001',
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS public.yteem_task_submissions (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    submission_code text NOT NULL,
+    campaign_id uuid NOT NULL REFERENCES public.yteem_task_campaigns(id) ON DELETE CASCADE,
+    campaign_code text NOT NULL DEFAULT '',
+    campaign_title text NOT NULL DEFAULT '',
+    platform text NOT NULL CHECK (platform IN ('YOUTUBE', 'INSTAGRAM', 'FACEBOOK')),
+    category text NOT NULL CHECK (category IN ('VIDEO_TASK', 'STORY_TASK', 'REEL_TASK')),
+    creator_uid text NOT NULL REFERENCES public.yteem_users(uid) ON DELETE CASCADE,
+    creator_code text NOT NULL,
+    creator_name text NOT NULL,
+    submitted_link text NOT NULL,
+    normalized_link text NOT NULL,
+    verified_followers_snapshot bigint NOT NULL DEFAULT 0,
+    calculated_reward bigint NOT NULL DEFAULT 0 CHECK (calculated_reward >= 0),
+    status text NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED')),
+    admin_remarks text,
+    rejection_reason text,
+    reviewed_by_uid text,
+    reviewed_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_yteem_campaigns_enabled ON public.yteem_task_campaigns (enabled, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_yteem_submissions_creator ON public.yteem_task_submissions (creator_uid, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_yteem_submissions_status ON public.yteem_task_submissions (status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_yteem_submissions_norm_link ON public.yteem_task_submissions (normalized_link);
+
+-- Exact Instagram Story Reward Chart (Followers -> INR)
+CREATE OR REPLACE FUNCTION public.yteem_ig_story_reward(p_followers bigint)
+RETURNS bigint
+LANGUAGE sql
+IMMUTABLE
+AS $$
+    SELECT CASE
+        WHEN coalesce(p_followers, 0) <= 500 THEN 15::bigint
+        WHEN p_followers <= 1000 THEN 25::bigint
+        WHEN p_followers <= 5000 THEN 100::bigint
+        WHEN p_followers <= 10000 THEN 500::bigint
+        WHEN p_followers <= 50000 THEN 1000::bigint
+        WHEN p_followers <= 100000 THEN 10000::bigint
+        WHEN p_followers <= 500000 THEN 35000::bigint
+        ELSE 50000::bigint
+    END;
+$$;
+
+-- Normalize submitted URLs for strict duplicate link detection
+CREATE OR REPLACE FUNCTION public.yteem_normalize_link(p_url text)
+RETURNS text
+LANGUAGE sql
+IMMUTABLE
+AS $$
+    SELECT rtrim(
+        regexp_replace(
+            regexp_replace(lower(trim(coalesce(p_url, ''))), '^https?://(www\.)?', ''),
+            '\?.*$',
+            ''
+        ),
+        '/'
+    );
+$$;
+
+-- Creator link-only submission RPC (duplicate-safe, server-calculated reward)
+CREATE OR REPLACE FUNCTION public.yteem_submit_campaign_task(
+    p_campaign_id uuid,
+    p_link text
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+    v_uid text;
+    v_user record;
+    v_camp record;
+    v_clean_link text;
+    v_norm_link text;
+    v_reward bigint;
+    v_code text;
+    v_sub_id uuid;
+BEGIN
+    IF NOT public.yteem_session_is_active() THEN
+        RAISE EXCEPTION 'Active session required.';
+    END IF;
+
+    v_uid := public.yteem_session_uid();
+    v_clean_link := trim(coalesce(p_link, ''));
+    IF length(v_clean_link) < 10 OR v_clean_link !~* '^https?://[^\s]+\.[^\s]+$' THEN
+        RAISE EXCEPTION 'Enter a valid task link starting with https://';
+    END IF;
+    IF length(v_clean_link) > 500 THEN
+        RAISE EXCEPTION 'Submitted link is too long.';
+    END IF;
+
+    v_norm_link := public.yteem_normalize_link(v_clean_link);
+
+    SELECT * INTO v_camp FROM public.yteem_task_campaigns WHERE id = p_campaign_id;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Task campaign not found.';
+    END IF;
+    IF NOT v_camp.enabled THEN
+        RAISE EXCEPTION 'This task is currently paused.';
+    END IF;
+    IF v_camp.deadline_at IS NOT NULL AND v_camp.deadline_at < now() THEN
+        RAISE EXCEPTION 'This task deadline has passed.';
+    END IF;
+
+    -- Platform link domain sanity check
+    IF v_camp.platform = 'YOUTUBE' AND v_norm_link NOT LIKE '%youtube.com%' AND v_norm_link NOT LIKE '%youtu.be%' THEN
+        RAISE EXCEPTION 'Please submit a valid YouTube video link (youtube.com or youtu.be).';
+    ELSIF v_camp.platform = 'INSTAGRAM' AND v_norm_link NOT LIKE '%instagram.com%' AND v_norm_link NOT LIKE '%instagr.am%' THEN
+        RAISE EXCEPTION 'Please submit a valid Instagram Story or Reel link (instagram.com).';
+    ELSIF v_camp.platform = 'FACEBOOK' AND v_norm_link NOT LIKE '%facebook.com%' AND v_norm_link NOT LIKE '%fb.watch%' AND v_norm_link NOT LIKE '%fb.com%' THEN
+        RAISE EXCEPTION 'Please submit a valid Facebook Story or Reel link (facebook.com or fb.watch).';
+    END IF;
+
+    -- Global duplicate link check across all non-rejected submissions
+    IF EXISTS (
+        SELECT 1 FROM public.yteem_task_submissions
+        WHERE normalized_link = v_norm_link
+          AND status IN ('PENDING', 'APPROVED')
+    ) THEN
+        RAISE EXCEPTION 'Duplicate link detected: this link has already been submitted.';
+    END IF;
+
+    -- Prevent duplicate active submission by the same creator on the same campaign
+    IF EXISTS (
+        SELECT 1 FROM public.yteem_task_submissions
+        WHERE campaign_id = p_campaign_id
+          AND creator_uid = v_uid
+          AND status IN ('PENDING', 'APPROVED')
+    ) THEN
+        RAISE EXCEPTION 'You have already submitted this task. Wait for review or pick another task.';
+    END IF;
+
+    SELECT uid, member_code, full_name, verified_followers, followers_verified
+    INTO v_user
+    FROM public.yteem_users
+    WHERE uid = v_uid;
+
+    IF v_camp.use_follower_chart OR (v_camp.platform = 'INSTAGRAM' AND v_camp.category = 'STORY_TASK') THEN
+        v_reward := public.yteem_ig_story_reward(v_user.verified_followers);
+    ELSE
+        v_reward := greatest(0, v_camp.reward_amount);
+    END IF;
+
+    v_code := 'SB' || lpad(((1000 + floor(random() * 8999)::int)::text), 4, '0');
+
+    INSERT INTO public.yteem_task_submissions (
+        submission_code, campaign_id, campaign_code, campaign_title,
+        platform, category, creator_uid, creator_code, creator_name,
+        submitted_link, normalized_link, verified_followers_snapshot,
+        calculated_reward, status
+    ) VALUES (
+        v_code, v_camp.id, v_camp.campaign_code, v_camp.title,
+        v_camp.platform, v_camp.category, v_user.uid, v_user.member_code, v_user.full_name,
+        v_clean_link, v_norm_link, coalesce(v_user.verified_followers, 0),
+        v_reward, 'PENDING'
+    ) RETURNING id INTO v_sub_id;
+
+    RETURN jsonb_build_object(
+        'id', v_sub_id,
+        'submission_code', v_code,
+        'calculated_reward', v_reward,
+        'status', 'PENDING'
+    );
+END;
+$$;
+
+-- Admin-only atomic review & wallet credit RPC (blocks double rewards!)
+CREATE OR REPLACE FUNCTION public.yteem_admin_review_submission(
+    p_submission_id uuid,
+    p_approve boolean,
+    p_final_reward bigint DEFAULT NULL,
+    p_remarks text DEFAULT '',
+    p_rejection_reason text DEFAULT ''
+)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+    v_actor_uid text;
+    v_actor_name text;
+    v_sub record;
+    v_wallet record;
+    v_reward bigint;
+    v_tx_code text;
+    v_reason_cat text;
+    v_clean_remarks text;
+    v_clean_reject text;
+BEGIN
+    IF NOT public.yteem_session_is_admin() THEN
+        RAISE EXCEPTION 'Admin access required.';
+    END IF;
+
+    v_actor_uid := public.yteem_session_uid();
+    SELECT full_name INTO v_actor_name FROM public.yteem_users WHERE uid = v_actor_uid;
+
+    SELECT * INTO v_sub FROM public.yteem_task_submissions WHERE id = p_submission_id FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Submission not found.';
+    END IF;
+    IF v_sub.status <> 'PENDING' THEN
+        RAISE EXCEPTION 'This submission has already been reviewed (%).', v_sub.status;
+    END IF;
+
+    v_clean_remarks := left(trim(coalesce(p_remarks, '')), 1000);
+    v_clean_reject := left(coalesce(nullif(trim(coalesce(p_rejection_reason, '')), ''), v_clean_remarks), 1000);
+
+    IF NOT p_approve AND length(v_clean_reject) < 2 THEN
+        RAISE EXCEPTION 'Please enter a rejection reason.';
+    END IF;
+
+    v_reward := CASE
+        WHEN p_final_reward IS NOT NULL AND p_final_reward >= 0 THEN least(p_final_reward, 10000000)
+        ELSE v_sub.calculated_reward
+    END;
+
+    UPDATE public.yteem_task_submissions
+    SET status = CASE WHEN p_approve THEN 'APPROVED' ELSE 'REJECTED' END,
+        calculated_reward = v_reward,
+        admin_remarks = v_clean_remarks,
+        rejection_reason = CASE WHEN p_approve THEN NULL ELSE v_clean_reject END,
+        reviewed_by_uid = v_actor_uid,
+        reviewed_at = now(),
+        updated_at = now()
+    WHERE id = p_submission_id;
+
+    IF p_approve THEN
+        UPDATE public.yteem_users
+        SET total_completed_work = total_completed_work + 1,
+            updated_at = now()
+        WHERE uid = v_sub.creator_uid;
+
+        IF v_reward > 0 THEN
+            INSERT INTO public.yteem_wallets (member_uid, member_code)
+            VALUES (v_sub.creator_uid, v_sub.creator_code)
+            ON CONFLICT (member_uid) DO NOTHING;
+
+            SELECT * INTO v_wallet FROM public.yteem_wallets WHERE member_uid = v_sub.creator_uid FOR UPDATE;
+            v_reason_cat := CASE WHEN v_sub.category = 'STORY_TASK' THEN 'STORY_PAYMENT' ELSE 'WORK_REWARD' END;
+
+            UPDATE public.yteem_wallets
+            SET available_balance = available_balance + v_reward,
+                total_earning = total_earning + v_reward,
+                story_earning = CASE WHEN v_sub.category = 'STORY_TASK' THEN story_earning + v_reward ELSE story_earning END,
+                updated_at = now()
+            WHERE member_uid = v_sub.creator_uid;
+
+            v_tx_code := 'TX' || lpad(((1000 + floor(random() * 8999)::int)::text), 4, '0');
+            INSERT INTO public.yteem_transactions (
+                tx_code, member_uid, member_code, amount, direction, reason_category,
+                reason_note, previous_balance, new_balance, admin_uid, status
+            ) VALUES (
+                v_tx_code, v_sub.creator_uid, v_sub.creator_code, v_reward, 'CREDIT', v_reason_cat,
+                left(v_sub.platform || ' ' || replace(v_sub.category, '_', ' ') || ' (' || v_sub.submission_code || ')', 300),
+                v_wallet.available_balance, v_wallet.available_balance + v_reward, v_actor_uid, 'COMPLETED'
+            );
+        END IF;
+    END IF;
+
+    INSERT INTO public.yteem_notifications (member_uid, type, title, body, ref_id)
+    VALUES (
+        v_sub.creator_uid,
+        CASE WHEN p_approve THEN 'WORK_APPROVED' ELSE 'WORK_REJECTED' END,
+        left(CASE WHEN p_approve THEN 'Task Approved: ' || v_sub.submission_code ELSE 'Task Rejected: ' || v_sub.submission_code END, 120),
+        left(CASE WHEN p_approve THEN
+            'Approved! ₹' || v_reward || ' credited to your wallet for ' || v_sub.campaign_title
+        ELSE
+            'Reason: ' || v_clean_reject
+        END, 500),
+        p_submission_id::text
+    );
+
+    INSERT INTO public.yteem_audit_logs (actor_uid, actor_name, action, target_type, target_id, details)
+    VALUES (
+        v_actor_uid, coalesce(v_actor_name, 'Admin'),
+        CASE WHEN p_approve THEN 'APPROVE_SUBMISSION' ELSE 'REJECT_SUBMISSION' END,
+        'SUBMISSION', p_submission_id::text,
+        v_sub.submission_code || ' (' || v_sub.creator_code || ') ' || v_sub.platform || ' ₹' || v_reward
+    );
+END;
+$$;
+
+-- Admin-only creator follower verification RPC
+CREATE OR REPLACE FUNCTION public.yteem_admin_verify_followers(
+    p_target_uid text,
+    p_followers bigint,
+    p_verified boolean
+)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+    v_actor_uid text;
+    v_actor_name text;
+    v_target record;
+    v_safe_followers bigint;
+BEGIN
+    IF NOT public.yteem_session_is_admin() THEN
+        RAISE EXCEPTION 'Admin access required.';
+    END IF;
+
+    v_actor_uid := public.yteem_session_uid();
+    SELECT full_name INTO v_actor_name FROM public.yteem_users WHERE uid = v_actor_uid;
+    SELECT uid, member_code INTO v_target FROM public.yteem_users WHERE uid = p_target_uid;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Creator profile not found.';
+    END IF;
+
+    v_safe_followers := greatest(0, least(coalesce(p_followers, 0), 100000000));
+
+    UPDATE public.yteem_users
+    SET verified_followers = v_safe_followers,
+        followers_verified = coalesce(p_verified, false),
+        updated_at = now()
+    WHERE uid = p_target_uid;
+
+    INSERT INTO public.yteem_notifications (member_uid, type, title, body, ref_id)
+    VALUES (
+        p_target_uid,
+        'ANNOUNCEMENT',
+        CASE WHEN p_verified THEN 'Follower Tier Verified!' ELSE 'Follower Count Updated' END,
+        'Verified Followers: ' || v_safe_followers || ' · IG Story Reward: ₹' || public.yteem_ig_story_reward(v_safe_followers),
+        p_target_uid
+    );
+
+    INSERT INTO public.yteem_audit_logs (actor_uid, actor_name, action, target_type, target_id, details)
+    VALUES (
+        v_actor_uid, coalesce(v_actor_name, 'Admin'), 'VERIFY_FOLLOWERS', 'USER',
+        p_target_uid, v_target.member_code || ': ' || v_safe_followers || ' followers (verified=' || p_verified || ')'
+    );
+END;
+$$;
+
+-- Creator Referral Code claim RPC (strict eligibility: one-time, no self-referral)
+CREATE OR REPLACE FUNCTION public.yteem_claim_referral_code(p_referral_code text)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+    v_uid text;
+    v_me record;
+    v_ref record;
+    v_clean_code text;
+BEGIN
+    IF NOT public.yteem_session_is_active() THEN
+        RAISE EXCEPTION 'Active session required.';
+    END IF;
+
+    v_uid := public.yteem_session_uid();
+    v_clean_code := upper(trim(coalesce(p_referral_code, '')));
+    IF length(v_clean_code) < 3 THEN
+        RAISE EXCEPTION 'Enter a valid referral code (e.g. YT1001).';
+    END IF;
+
+    SELECT uid, member_code, referred_by_code INTO v_me FROM public.yteem_users WHERE uid = v_uid FOR UPDATE;
+    IF v_me.referred_by_code IS NOT NULL AND v_me.referred_by_code <> '' THEN
+        RAISE EXCEPTION 'Referral code % is already linked to your account.', v_me.referred_by_code;
+    END IF;
+    IF upper(v_me.member_code) = v_clean_code THEN
+        RAISE EXCEPTION 'You cannot use your own referral code.';
+    END IF;
+
+    SELECT uid, member_code, full_name INTO v_ref
+    FROM public.yteem_users
+    WHERE upper(member_code) = v_clean_code
+      AND status = 'ACTIVE'
+    LIMIT 1;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Referral code not found. Please check and try again.';
+    END IF;
+
+    UPDATE public.yteem_users
+    SET referred_by_code = v_ref.member_code, updated_at = now()
+    WHERE uid = v_uid;
+
+    UPDATE public.yteem_users
+    SET referral_count = referral_count + 1, updated_at = now()
+    WHERE uid = v_ref.uid;
+
+    INSERT INTO public.yteem_notifications (member_uid, type, title, body, ref_id)
+    VALUES (
+        v_ref.uid,
+        'ANNOUNCEMENT',
+        'New Creator Referral!',
+        v_me.member_code || ' joined using your referral code. Bonus unlocks after their first approved task.',
+        v_uid
+    );
+
+    RETURN jsonb_build_object('referred_by', v_ref.member_code, 'referrer_name', v_ref.full_name);
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.yteem_ig_story_reward(bigint) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.yteem_normalize_link(text) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.yteem_submit_campaign_task(uuid, text) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.yteem_admin_review_submission(uuid, boolean, bigint, text, text) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.yteem_admin_verify_followers(text, bigint, boolean) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.yteem_claim_referral_code(text) TO anon, authenticated;
+
+-- Strict RLS on Creator Task Campaigns & Submissions
+ALTER TABLE public.yteem_task_campaigns ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.yteem_task_submissions ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "campaigns_read_enabled_or_admin" ON public.yteem_task_campaigns;
+CREATE POLICY "campaigns_read_enabled_or_admin" ON public.yteem_task_campaigns FOR SELECT
+    USING ((enabled = true AND public.yteem_session_is_active()) OR public.yteem_session_is_admin());
+DROP POLICY IF EXISTS "campaigns_admin_all" ON public.yteem_task_campaigns;
+CREATE POLICY "campaigns_admin_all" ON public.yteem_task_campaigns FOR ALL
+    USING (public.yteem_session_is_admin()) WITH CHECK (public.yteem_session_is_admin());
+
+DROP POLICY IF EXISTS "submissions_read_self_or_admin" ON public.yteem_task_submissions;
+CREATE POLICY "submissions_read_self_or_admin" ON public.yteem_task_submissions FOR SELECT
+    USING (creator_uid = public.yteem_session_uid() OR public.yteem_session_is_admin());
+DROP POLICY IF EXISTS "submissions_admin_all" ON public.yteem_task_submissions;
+CREATE POLICY "submissions_admin_all" ON public.yteem_task_submissions FOR ALL
+    USING (public.yteem_session_is_admin()) WITH CHECK (public.yteem_session_is_admin());
+

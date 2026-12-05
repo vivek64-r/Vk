@@ -7,9 +7,14 @@ import com.example.data.model.PersonalNote
 import com.example.data.model.TargetPeriod
 import com.example.data.model.TargetScope
 import com.example.data.model.TargetStatus
+import com.example.data.model.TaskCampaign
+import com.example.data.model.TaskCategory
 import com.example.data.model.TaskComment
+import com.example.data.model.TaskLinkValidator
+import com.example.data.model.TaskPlatform
 import com.example.data.model.TaskPriority
 import com.example.data.model.TaskStatus
+import com.example.data.model.TaskSubmission
 import com.example.data.model.UserProfile
 import com.example.data.model.WorkTarget
 import com.example.data.model.WorkTask
@@ -495,6 +500,280 @@ class WorkRepository(
         throw e
     } catch (e: Exception) {
         handleFirestoreError(e, OperationType.WRITE, "yteem_targets")
+        Result.failure(e)
+    }
+
+    // --- ADVANCED CREATOR TASK CAMPAIGNS & LINK SUBMISSIONS ---
+
+    fun observeCampaigns(isAdmin: Boolean): Flow<List<TaskCampaign>> = client.observePolling(intervalMs = 4500L) {
+        client.requireUid()
+        val params = buildList {
+            if (!isAdmin) add("enabled" to "eq.true")
+            add("order" to "created_at.desc")
+        }
+        client.select("yteem_task_campaigns", params).mapObjects { it.toTaskCampaign() }
+    }
+
+    fun observeSubmissions(uid: String, isAdmin: Boolean): Flow<List<TaskSubmission>> = client.observePolling(intervalMs = 4500L) {
+        client.requireUid()
+        val params = buildList {
+            if (!isAdmin) add("creator_uid" to "eq.$uid")
+            add("order" to "created_at.desc")
+        }
+        client.select("yteem_task_submissions", params).mapObjects { it.toTaskSubmission() }
+    }
+
+    suspend fun submitCampaignLink(campaign: TaskCampaign, rawLink: String): Result<String> = try {
+        client.requireUid()
+        val clean = rawLink.trim()
+        val validationError = TaskLinkValidator.validatePlatformLink(campaign.platformEnum, clean)
+        require(validationError == null) { validationError ?: "Invalid link" }
+
+        val raw = client.rpc(
+            "yteem_submit_campaign_task",
+            JSONObject().apply {
+                put("p_campaign_id", campaign.id)
+                put("p_link", clean)
+            }
+        )
+        val code = runCatching { JSONObject(raw).optString("submission_code", "Submitted") }.getOrDefault("Submitted")
+        Result.success(code)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.CREATE, "rpc/yteem_submit_campaign_task")
+        Result.failure(e)
+    }
+
+    suspend fun claimReferralCode(referralCode: String): Result<String> = try {
+        client.requireUid()
+        val clean = referralCode.trim().uppercase()
+        require(clean.length >= 3) { "Enter a valid referral code (e.g. YT1001)" }
+        val raw = client.rpc(
+            "yteem_claim_referral_code",
+            JSONObject().put("p_referral_code", clean)
+        )
+        val refCode = runCatching { JSONObject(raw).optString("referred_by", clean) }.getOrDefault(clean)
+        Result.success(refCode)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.WRITE, "rpc/yteem_claim_referral_code")
+        Result.failure(e)
+    }
+
+    suspend fun updateCreatorSocialLinks(
+        uid: String,
+        instagramHandle: String?,
+        youtubeUrl: String?,
+        facebookUrl: String?
+    ): Result<Unit> = try {
+        client.requireUid()
+        client.update(
+            "yteem_users",
+            listOf("uid" to "eq.$uid"),
+            JSONObject().apply {
+                put("instagram_handle", instagramHandle?.trim()?.take(80)?.ifBlank { null } ?: JSONObject.NULL)
+                put("youtube_channel_url", youtubeUrl?.trim()?.take(240)?.ifBlank { null } ?: JSONObject.NULL)
+                put("facebook_profile_url", facebookUrl?.trim()?.take(240)?.ifBlank { null } ?: JSONObject.NULL)
+                put("updated_at", AppTimestamp.now().toIsoString())
+            }
+        )
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "yteem_users/$uid")
+        Result.failure(e)
+    }
+
+    suspend fun adminSaveCampaign(
+        adminActor: UserProfile,
+        platform: TaskPlatform,
+        category: TaskCategory,
+        title: String,
+        instructions: String,
+        videoUrl: String?,
+        rewardAmount: Long,
+        useFollowerChart: Boolean,
+        enabled: Boolean,
+        deadlineAt: AppTimestamp?,
+        existingCampaignId: String? = null
+    ): Result<Unit> = try {
+        val actorUid = client.requireUid()
+        val cleanTitle = title.trim().take(160)
+        require(cleanTitle.length >= 3) { "Task title must be at least 3 characters" }
+        val safeReward = rewardAmount.coerceIn(0L, 10_000_000L)
+        val cleanVideo = videoUrl?.trim()?.take(500)?.ifBlank { null }
+        val autoChart = useFollowerChart || (platform == TaskPlatform.INSTAGRAM && category == TaskCategory.STORY_TASK)
+        val nowIso = AppTimestamp.now().toIsoString()
+
+        if (existingCampaignId == null) {
+            val code = "${platform.shortTag}${1000 + abs((System.currentTimeMillis().toString() + cleanTitle).hashCode()) % 8999}"
+            client.insert(
+                "yteem_task_campaigns",
+                JSONObject().apply {
+                    put("campaign_code", code)
+                    put("platform", platform.name)
+                    put("category", category.name)
+                    put("title", cleanTitle)
+                    put("instructions", instructions.trim().take(4000))
+                    put("video_url", cleanVideo ?: JSONObject.NULL)
+                    put("reward_amount", safeReward)
+                    put("use_follower_chart", autoChart)
+                    put("enabled", enabled)
+                    put("deadline_at", deadlineAt?.toIsoString() ?: JSONObject.NULL)
+                    put("created_by_uid", actorUid)
+                }
+            )
+            client.insert(
+                "yteem_audit_logs",
+                JSONObject().apply {
+                    put("actor_uid", actorUid)
+                    put("actor_name", adminActor.fullName.ifBlank { "Admin" })
+                    put("action", "CREATE_CAMPAIGN")
+                    put("target_type", "CAMPAIGN")
+                    put("target_id", code)
+                    put("details", "${platform.displayName} ${category.displayName}: $cleanTitle")
+                }
+            )
+        } else {
+            client.update(
+                "yteem_task_campaigns",
+                listOf("id" to "eq.$existingCampaignId"),
+                JSONObject().apply {
+                    put("platform", platform.name)
+                    put("category", category.name)
+                    put("title", cleanTitle)
+                    put("instructions", instructions.trim().take(4000))
+                    put("video_url", cleanVideo ?: JSONObject.NULL)
+                    put("reward_amount", safeReward)
+                    put("use_follower_chart", autoChart)
+                    put("enabled", enabled)
+                    put("deadline_at", deadlineAt?.toIsoString() ?: JSONObject.NULL)
+                    put("updated_at", nowIso)
+                }
+            )
+            client.insert(
+                "yteem_audit_logs",
+                JSONObject().apply {
+                    put("actor_uid", actorUid)
+                    put("actor_name", adminActor.fullName.ifBlank { "Admin" })
+                    put("action", "EDIT_CAMPAIGN")
+                    put("target_type", "CAMPAIGN")
+                    put("target_id", existingCampaignId)
+                    put("details", "Updated ${platform.displayName} task: $cleanTitle")
+                }
+            )
+        }
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.WRITE, "yteem_task_campaigns")
+        Result.failure(e)
+    }
+
+    suspend fun adminToggleCampaignEnabled(
+        adminActor: UserProfile,
+        campaign: TaskCampaign,
+        enabled: Boolean
+    ): Result<Unit> = try {
+        val actorUid = client.requireUid()
+        client.update(
+            "yteem_task_campaigns",
+            listOf("id" to "eq.${campaign.id}"),
+            JSONObject().apply {
+                put("enabled", enabled)
+                put("updated_at", AppTimestamp.now().toIsoString())
+            }
+        )
+        client.insert(
+            "yteem_audit_logs",
+            JSONObject().apply {
+                put("actor_uid", actorUid)
+                put("actor_name", adminActor.fullName.ifBlank { "Admin" })
+                put("action", if (enabled) "ENABLE_CAMPAIGN" else "DISABLE_CAMPAIGN")
+                put("target_type", "CAMPAIGN")
+                put("target_id", campaign.id)
+                put("details", "${campaign.campaignCode} -> ${if (enabled) "ENABLED" else "DISABLED"}")
+            }
+        )
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "yteem_task_campaigns/${campaign.id}")
+        Result.failure(e)
+    }
+
+    suspend fun adminDeleteCampaign(adminActor: UserProfile, campaign: TaskCampaign): Result<Unit> = try {
+        val actorUid = client.requireUid()
+        client.delete("yteem_task_campaigns", listOf("id" to "eq.${campaign.id}"))
+        client.insert(
+            "yteem_audit_logs",
+            JSONObject().apply {
+                put("actor_uid", actorUid)
+                put("actor_name", adminActor.fullName.ifBlank { "Admin" })
+                put("action", "DELETE_CAMPAIGN")
+                put("target_type", "CAMPAIGN")
+                put("target_id", campaign.id)
+                put("details", "Deleted ${campaign.campaignCode}: ${campaign.title}")
+            }
+        )
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.DELETE, "yteem_task_campaigns/${campaign.id}")
+        Result.failure(e)
+    }
+
+    suspend fun adminReviewSubmission(
+        submissionId: String,
+        approve: Boolean,
+        finalReward: Long?,
+        remarks: String,
+        rejectionReason: String
+    ): Result<Unit> = try {
+        client.requireUid()
+        client.rpc(
+            "yteem_admin_review_submission",
+            JSONObject().apply {
+                put("p_submission_id", submissionId)
+                put("p_approve", approve)
+                put("p_final_reward", finalReward ?: JSONObject.NULL)
+                put("p_remarks", remarks.trim().take(1000))
+                put("p_rejection_reason", rejectionReason.trim().take(1000))
+            }
+        )
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "rpc/yteem_admin_review_submission")
+        Result.failure(e)
+    }
+
+    suspend fun adminVerifyMemberFollowers(
+        targetUid: String,
+        followers: Long,
+        verified: Boolean
+    ): Result<Unit> = try {
+        client.requireUid()
+        client.rpc(
+            "yteem_admin_verify_followers",
+            JSONObject().apply {
+                put("p_target_uid", targetUid)
+                put("p_followers", followers.coerceAtLeast(0L))
+                put("p_verified", verified)
+            }
+        )
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "rpc/yteem_admin_verify_followers")
         Result.failure(e)
     }
 }

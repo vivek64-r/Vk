@@ -68,11 +68,15 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.CreatorRecord
+import com.example.data.model.SubmissionStatus
 import com.example.data.model.TargetPeriod
 import com.example.data.model.TargetScope
+import com.example.data.model.TaskCampaign
 import com.example.data.model.TaskPriority
 import com.example.data.model.TaskStatus
+import com.example.data.model.TaskSubmission
 import com.example.data.model.TxDirection
 import com.example.data.model.TxReasonCategory
 import com.example.data.model.TxStatus
@@ -109,37 +113,56 @@ import java.util.Date
 fun AdminWorkControlTab(
     adminActor: UserProfile,
     members: List<UserProfile>,
+    campaigns: List<TaskCampaign>,
+    submissions: List<TaskSubmission>,
     tasks: List<WorkTask>,
     creators: List<CreatorRecord>,
     targets: List<WorkTarget>,
     workViewModel: WorkViewModel,
-    initialSubMode: String = "BY_MEMBER",
+    initialSubMode: String = "CAMPAIGNS",
     initialTaskFilter: String = "ALL",
     onInspectMember: (UserProfile) -> Unit,
-    onQuickAssignForMember: (UserProfile?) -> Unit
+    onQuickAssignForMember: (UserProfile?) -> Unit,
+    onShowToast: (String) -> Unit
 ) {
+    val isBusy by workViewModel.isBusy.collectAsStateWithLifecycle()
     var subMode by remember(initialSubMode) { mutableStateOf(initialSubMode) }
     var taskFilter by remember(initialTaskFilter) { mutableStateOf(initialTaskFilter) }
     var targetEditorExisting by remember { mutableStateOf<WorkTarget?>(null) }
     var showCreateTarget by remember { mutableStateOf(false) }
     var reviewTask by remember { mutableStateOf<WorkTask?>(null) }
     var previewImage by remember { mutableStateOf<String?>(null) }
+    var showCreateCampaign by remember { mutableStateOf(false) }
+    var editingCampaign by remember { mutableStateOf<TaskCampaign?>(null) }
 
     val submittedCount = tasks.count { it.statusEnum == TaskStatus.SUBMITTED }
+    val pendingSubmissionsCount = submissions.count { it.statusEnum == SubmissionStatus.PENDING }
     val nowMs = System.currentTimeMillis()
 
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Button(
+            onClick = { showCreateCampaign = true },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            Icon(Icons.Filled.AddTask, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Create Creator Task (YouTube / IG / FB)")
+        }
+
+        Spacer(Modifier.height(8.dp))
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Button(
+            OutlinedButton(
                 onClick = { onQuickAssignForMember(null) },
                 modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(14.dp)
             ) {
-                Icon(Icons.Filled.AddTask, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
+                Icon(Icons.Filled.AddTask, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
                 Text("Assign Work")
             }
             OutlinedButton(
@@ -147,8 +170,8 @@ fun AdminWorkControlTab(
                 modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(14.dp)
             ) {
-                Icon(Icons.Filled.TrackChanges, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
+                Icon(Icons.Filled.TrackChanges, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
                 Text("Set Target")
             }
         }
@@ -159,6 +182,23 @@ fun AdminWorkControlTab(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            FilterChip(
+                selected = subMode == "CAMPAIGNS",
+                onClick = { subMode = "CAMPAIGNS" },
+                label = { Text("Creator Tasks (${campaigns.size})") }
+            )
+            FilterChip(
+                selected = subMode == "SUBMISSIONS",
+                onClick = { subMode = "SUBMISSIONS" },
+                label = {
+                    Text(if (pendingSubmissionsCount > 0) "Link Reviews ($pendingSubmissionsCount!)" else "Link Reviews (${submissions.size})")
+                }
+            )
+            FilterChip(
+                selected = subMode == "REPORTS",
+                onClick = { subMode = "REPORTS" },
+                label = { Text("Reports") }
+            )
             FilterChip(
                 selected = subMode == "BY_MEMBER",
                 onClick = { subMode = "BY_MEMBER" },
@@ -192,6 +232,30 @@ fun AdminWorkControlTab(
             modifier = Modifier.weight(1f)
         ) { mode ->
             when (mode) {
+                "CAMPAIGNS" -> AdminCampaignsManagementPane(
+                    campaigns = campaigns,
+                    submissions = submissions,
+                    onEditCampaign = { editingCampaign = it },
+                    onToggleEnabled = { c, en -> workViewModel.adminToggleCampaignEnabled(adminActor, c, en) },
+                    onDeleteCampaign = { c -> workViewModel.adminDeleteCampaign(adminActor, c) },
+                    onShowToast = onShowToast
+                )
+                "SUBMISSIONS" -> AdminSubmissionsReviewPane(
+                    submissions = submissions,
+                    members = members,
+                    isBusy = isBusy,
+                    onReviewSubmission = { sub, approve, reward, remarks, reason, onDone ->
+                        workViewModel.adminReviewSubmission(sub, approve, reward, remarks, reason, onDone)
+                    },
+                    onVerifyFollowers = { member, count, verified ->
+                        workViewModel.adminVerifyFollowers(member.memberCode, member.uid, count, verified)
+                    },
+                    onShowToast = onShowToast
+                )
+                "REPORTS" -> AdminCreatorReportsPane(
+                    campaigns = campaigns,
+                    submissions = submissions
+                )
                 "BY_MEMBER" -> {
                     if (members.isEmpty()) {
                         EmptyStateView("No team members yet", "Registered team members and their assigned work will appear here.")
@@ -497,6 +561,36 @@ fun AdminWorkControlTab(
                 }
             }
         }
+    }
+
+    if (showCreateCampaign || editingCampaign != null) {
+        val currentEdit = editingCampaign
+        AdminCampaignEditorDialog(
+            existing = currentEdit,
+            isBusy = isBusy,
+            onSave = { platform, category, title, instructions, videoUrl, rewardAmount, useChart, enabled, deadlineAt ->
+                workViewModel.adminSaveCampaign(
+                    adminActor = adminActor,
+                    platform = platform,
+                    category = category,
+                    title = title,
+                    instructions = instructions,
+                    videoUrl = videoUrl,
+                    rewardAmount = rewardAmount,
+                    useFollowerChart = useChart,
+                    enabled = enabled,
+                    deadlineAt = deadlineAt,
+                    existingCampaignId = currentEdit?.id
+                ) {
+                    showCreateCampaign = false
+                    editingCampaign = null
+                }
+            },
+            onDismiss = {
+                showCreateCampaign = false
+                editingCampaign = null
+            }
+        )
     }
 
     if (showCreateTarget || targetEditorExisting != null) {
