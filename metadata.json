@@ -1,0 +1,6 @@
+{
+  "name": "yteem",
+  "description": "yteem — Build Luxury Life. Social community, team task & creator work management, private admin messaging, and wallet platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

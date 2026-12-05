@@ -1,0 +1,534 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted admin UID registry",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "AppSettings": {
+      "title": "AppSettings",
+      "description": "Global platform configuration managed by admin",
+      "type": "object",
+      "properties": {
+        "appName": { "type": "string" },
+        "announcement": { "type": "string" },
+        "maintenanceMode": { "type": "boolean" },
+        "allowRegistration": { "type": "boolean" },
+        "requireAdminApproval": { "type": "boolean" },
+        "allowPosting": { "type": "boolean" },
+        "minWithdrawalAmount": { "type": "integer" },
+        "supportReplyTargetHours": { "type": "integer" },
+        "termsSummary": { "type": "string" },
+        "privacySummary": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["appName", "maintenanceMode", "allowRegistration", "requireAdminApproval", "allowPosting", "minWithdrawalAmount", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Member profile with unique YT code, role, status, and private UPI/device info",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "memberCode": { "type": "string" },
+        "fullName": { "type": "string" },
+        "username": { "type": "string" },
+        "email": { "type": "string" },
+        "phoneNumber": { "type": "string" },
+        "instagramHandle": { "type": "string" },
+        "upiId": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "role": { "type": "string", "enum": ["ADMIN", "MEMBER"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "PENDING", "BLOCKED"] },
+        "canPost": { "type": "boolean" },
+        "totalCreators": { "type": "integer" },
+        "totalCompletedWork": { "type": "integer" },
+        "devices": { "type": "array" },
+        "notifyPosts": { "type": "boolean" },
+        "notifyWork": { "type": "boolean" },
+        "notifyWallet": { "type": "boolean" },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "memberCode", "fullName", "username", "email", "role", "status", "canPost", "joinedAt", "updatedAt"]
+    },
+    "AdminUserNote": {
+      "title": "AdminUserNote",
+      "description": "Private admin-only notes on a member",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "note": { "type": "string" },
+        "updatedByUid": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "note", "updatedByUid", "updatedAt"]
+    },
+    "PrivateCredential": {
+      "title": "PrivateCredential",
+      "description": "Owner-only salted PBKDF2 password hash & registered phone number",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "phoneNumber": { "type": "string" },
+        "passwordHash": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "phoneNumber", "passwordHash", "updatedAt"]
+    },
+    "AdminCredential": {
+      "title": "AdminCredential",
+      "description": "Separate Admin-only username or mobile number and salted PBKDF2 password hash",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "adminIdentifier": { "type": "string" },
+        "passwordHash": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "adminIdentifier", "passwordHash", "updatedAt"]
+    },
+    "SocialPost": {
+      "title": "SocialPost",
+      "description": "Community-wide Home feed post supporting text and compressed photos",
+      "type": "object",
+      "properties": {
+        "authorUid": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorMemberCode": { "type": "string" },
+        "authorPhotoUrl": { "type": "string" },
+        "text": { "type": "string" },
+        "imageUrls": { "type": "array" },
+        "pinned": { "type": "boolean" },
+        "likeCount": { "type": "integer" },
+        "commentCount": { "type": "integer" },
+        "reportCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorUid", "authorName", "authorMemberCode", "text", "imageUrls", "pinned", "likeCount", "commentCount", "reportCount", "createdAt", "updatedAt"]
+    },
+    "PostLike": {
+      "title": "PostLike",
+      "description": "Post like record",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "memberName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "memberName", "createdAt"]
+    },
+    "PostComment": {
+      "title": "PostComment",
+      "description": "Comment or reply on a Home post",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string" },
+        "authorUid": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorMemberCode": { "type": "string" },
+        "text": { "type": "string" },
+        "parentCommentId": { "type": "string" },
+        "replyToName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["postId", "authorUid", "authorName", "authorMemberCode", "text", "createdAt", "updatedAt"]
+    },
+    "SavedPost": {
+      "title": "SavedPost",
+      "description": "Bookmarked post under member subcollection",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string" },
+        "savedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["postId", "savedAt"]
+    },
+    "PostReport": {
+      "title": "PostReport",
+      "description": "Reported Home post queued for admin moderation",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string" },
+        "postAuthorUid": { "type": "string" },
+        "postSnippet": { "type": "string" },
+        "reporterUid": { "type": "string" },
+        "reporterName": { "type": "string" },
+        "reason": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "REVIEWED", "DISMISSED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["postId", "postAuthorUid", "reporterUid", "reporterName", "reason", "status", "createdAt", "updatedAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Private 1:1 thread metadata between a member and admin",
+      "type": "object",
+      "properties": {
+        "memberUid": { "type": "string" },
+        "memberCode": { "type": "string" },
+        "memberName": { "type": "string" },
+        "memberPhotoUrl": { "type": "string" },
+        "lastMessage": { "type": "string" },
+        "lastSenderRole": { "type": "string", "enum": ["MEMBER", "ADMIN"] },
+        "unreadByAdmin": { "type": "integer" },
+        "unreadByMember": { "type": "integer" },
+        "pinned": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["memberUid", "memberCode", "memberName", "lastMessage", "lastSenderRole", "unreadByAdmin", "unreadByMember", "pinned", "updatedAt"]
+    },
+    "DirectMessage": {
+      "title": "DirectMessage",
+      "description": "Private message in member-admin conversation",
+      "type": "object",
+      "properties": {
+        "memberUid": { "type": "string" },
+        "senderUid": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderRole": { "type": "string", "enum": ["MEMBER", "ADMIN"] },
+        "text": { "type": "string" },
+        "attachmentType": { "type": "string", "enum": ["NONE", "PHOTO", "SCREENSHOT", "DOCUMENT"] },
+        "attachmentName": { "type": "string" },
+        "attachmentData": { "type": "string" },
+        "replyToId": { "type": "string" },
+        "replyToSnippet": { "type": "string" },
+        "seen": { "type": "boolean" },
+        "pinned": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["memberUid", "senderUid", "senderName", "senderRole", "text", "attachmentType", "seen", "pinned", "createdAt", "updatedAt"]
+    },
+    "WorkTask": {
+      "title": "WorkTask",
+      "description": "Assigned work task with unique WT code, priority, workflow status, and proof submission",
+      "type": "object",
+      "properties": {
+        "taskCode": { "type": "string" },
+        "title": { "type": "string" },
+        "instructions": { "type": "string" },
+        "assignedByUid": { "type": "string" },
+        "assignedByName": { "type": "string" },
+        "assignedToUid": { "type": "string" },
+        "assignedToCode": { "type": "string" },
+        "assignedToName": { "type": "string" },
+        "priority": { "type": "string", "enum": ["HIGH", "MEDIUM", "LOW"] },
+        "status": { "type": "string", "enum": ["PENDING", "ACCEPTED", "IN_PROGRESS", "PAUSED", "SUBMITTED", "APPROVED", "REJECTED", "CANCELLED"] },
+        "deadlineAt": { "type": "string", "format": "date-time" },
+        "attachmentData": { "type": "string" },
+        "submissionText": { "type": "string" },
+        "submissionProofs": { "type": "array" },
+        "submittedAt": { "type": "string", "format": "date-time" },
+        "adminRemarks": { "type": "string" },
+        "rejectionReason": { "type": "string" },
+        "isDraft": { "type": "boolean" },
+        "isSaved": { "type": "boolean" },
+        "isImportant": { "type": "boolean" },
+        "rewardAmount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["taskCode", "title", "instructions", "assignedByUid", "assignedByName", "assignedToUid", "assignedToCode", "assignedToName", "priority", "status", "deadlineAt", "submissionProofs", "isDraft", "isSaved", "isImportant", "rewardAmount", "createdAt", "updatedAt"]
+    },
+    "TaskComment": {
+      "title": "TaskComment",
+      "description": "Remark or discussion entry on a task",
+      "type": "object",
+      "properties": {
+        "taskId": { "type": "string" },
+        "assignedToUid": { "type": "string" },
+        "authorUid": { "type": "string" },
+        "authorName": { "type": "string" },
+        "text": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["taskId", "assignedToUid", "authorUid", "authorName", "text", "createdAt"]
+    },
+    "CreatorRecord": {
+      "title": "CreatorRecord",
+      "description": "YouTube creator outreach register entry",
+      "type": "object",
+      "properties": {
+        "creatorCode": { "type": "string" },
+        "creatorName": { "type": "string" },
+        "channelName": { "type": "string" },
+        "channelLink": { "type": "string" },
+        "category": { "type": "string" },
+        "assignedToUid": { "type": "string" },
+        "assignedToCode": { "type": "string" },
+        "contactStatus": { "type": "string", "enum": ["PENDING", "DM_SENT", "REPLY_RECEIVED", "INTERESTED", "NOT_INTERESTED", "FOLLOW_UP", "DEAL_IN_PROGRESS", "DEAL_COMPLETED", "CANCELLED"] },
+        "notes": { "type": "string" },
+        "proofImage": { "type": "string" },
+        "verifiedByAdmin": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["creatorCode", "creatorName", "channelName", "channelLink", "category", "assignedToUid", "assignedToCode", "contactStatus", "notes", "verifiedByAdmin", "createdAt", "updatedAt"]
+    },
+    "WorkTarget": {
+      "title": "WorkTarget",
+      "description": "Daily, weekly, monthly, or custom target assigned to member",
+      "type": "object",
+      "properties": {
+        "memberUid": { "type": "string" },
+        "memberCode": { "type": "string" },
+        "title": { "type": "string" },
+        "periodType": { "type": "string", "enum": ["DAILY", "WEEKLY", "MONTHLY", "CUSTOM"] },
+        "scopeType": { "type": "string", "enum": ["INDIVIDUAL", "TEAM"] },
+        "targetValue": { "type": "integer" },
+        "achievedValue": { "type": "integer" },
+        "bonusAmount": { "type": "integer" },
+        "status": { "type": "string", "enum": ["ACTIVE", "COMPLETED", "MISSED", "EXTENDED"] },
+        "deadlineAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["memberUid", "memberCode", "title", "periodType", "scopeType", "targetValue", "achievedValue", "bonusAmount", "status", "deadlineAt", "createdAt", "updatedAt"]
+    },
+    "PersonalNote": {
+      "title": "PersonalNote",
+      "description": "Member personal work note / checklist item",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "content": { "type": "string" },
+        "checklistDone": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "content", "checklistDone", "createdAt", "updatedAt"]
+    },
+    "Wallet": {
+      "title": "Wallet",
+      "description": "Private member earning wallet",
+      "type": "object",
+      "properties": {
+        "memberUid": { "type": "string" },
+        "memberCode": { "type": "string" },
+        "availableBalance": { "type": "integer" },
+        "totalEarning": { "type": "integer" },
+        "totalWithdrawn": { "type": "integer" },
+        "pendingWithdrawal": { "type": "integer" },
+        "bonusReceived": { "type": "integer" },
+        "referralCommission": { "type": "integer" },
+        "storyEarning": { "type": "integer" },
+        "penaltyDeduction": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["memberUid", "memberCode", "availableBalance", "totalEarning", "totalWithdrawn", "pendingWithdrawal", "bonusReceived", "referralCommission", "storyEarning", "penaltyDeduction", "updatedAt"]
+    },
+    "WalletTransaction": {
+      "title": "WalletTransaction",
+      "description": "Immutable wallet ledger entry",
+      "type": "object",
+      "properties": {
+        "txCode": { "type": "string" },
+        "memberUid": { "type": "string" },
+        "memberCode": { "type": "string" },
+        "amount": { "type": "integer" },
+        "direction": { "type": "string", "enum": ["CREDIT", "DEBIT"] },
+        "reasonCategory": { "type": "string", "enum": ["REFERRAL_COMMISSION", "STORY_PAYMENT", "BONUS", "PENALTY", "WORK_REWARD", "ADMIN_ADJUSTMENT", "WITHDRAWAL", "REFUND", "OTHER"] },
+        "reasonNote": { "type": "string" },
+        "previousBalance": { "type": "integer" },
+        "newBalance": { "type": "integer" },
+        "adminUid": { "type": "string" },
+        "status": { "type": "string", "enum": ["COMPLETED", "REVERSED"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["txCode", "memberUid", "memberCode", "amount", "direction", "reasonCategory", "reasonNote", "previousBalance", "newBalance", "adminUid", "status", "createdAt"]
+    },
+    "WithdrawalRequest": {
+      "title": "WithdrawalRequest",
+      "description": "Member UPI payout request",
+      "type": "object",
+      "properties": {
+        "requestCode": { "type": "string" },
+        "memberUid": { "type": "string" },
+        "memberCode": { "type": "string" },
+        "memberName": { "type": "string" },
+        "amount": { "type": "integer" },
+        "upiId": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "PROCESSING", "PAID", "REJECTED"] },
+        "paymentProofImage": { "type": "string" },
+        "paymentRefId": { "type": "string" },
+        "adminRemarks": { "type": "string" },
+        "paidAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["requestCode", "memberUid", "memberCode", "memberName", "amount", "upiId", "status", "createdAt", "updatedAt"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "In-app notification entry",
+      "type": "object",
+      "properties": {
+        "memberUid": { "type": "string" },
+        "type": { "type": "string", "enum": ["NEW_POST", "NEW_LIKE", "NEW_COMMENT", "COMMENT_REPLY", "ADMIN_MESSAGE", "NEW_TASK", "TARGET_CHANGE", "DEADLINE", "WORK_APPROVED", "WORK_REJECTED", "WALLET_CREDIT", "WALLET_DEBIT", "WITHDRAWAL", "SUPPORT_REPLY", "ANNOUNCEMENT"] },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "refId": { "type": "string" },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["memberUid", "type", "title", "body", "read", "createdAt"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Help center support ticket",
+      "type": "object",
+      "properties": {
+        "ticketCode": { "type": "string" },
+        "memberUid": { "type": "string" },
+        "memberCode": { "type": "string" },
+        "memberName": { "type": "string" },
+        "category": { "type": "string" },
+        "description": { "type": "string" },
+        "screenshotImage": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "PENDING", "RESOLVED"] },
+        "adminReply": { "type": "string" },
+        "feedbackRating": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ticketCode", "memberUid", "memberCode", "memberName", "category", "description", "status", "feedbackRating", "createdAt", "updatedAt"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Admin platform announcement",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "priority": { "type": "string", "enum": ["NORMAL", "URGENT"] },
+        "adminUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "message", "priority", "adminUid", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable admin audit log entry",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string" },
+        "actorName": { "type": "string" },
+        "action": { "type": "string" },
+        "targetType": { "type": "string" },
+        "targetId": { "type": "string" },
+        "details": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorName", "action", "targetType", "targetId", "details", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Authorized platform admin records"
+    },
+    "/appSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/AppSettings" },
+      "description": "Global platform configuration"
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Member profiles and roles"
+    },
+    "/users/{userId}/privateSecurity/{credId}": {
+      "schema": { "$ref": "#/entities/PrivateCredential" },
+      "description": "Owner-only member phone and salted password hash credentials"
+    },
+    "/adminUserNotes/{userId}": {
+      "schema": { "$ref": "#/entities/AdminUserNote" },
+      "description": "Admin-only private notes about members"
+    },
+    "/posts/{postId}": {
+      "schema": { "$ref": "#/entities/SocialPost" },
+      "description": "Public Home social posts"
+    },
+    "/posts/{postId}/likes/{userId}": {
+      "schema": { "$ref": "#/entities/PostLike" },
+      "description": "Post likes"
+    },
+    "/posts/{postId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/PostComment" },
+      "description": "Post comments and replies"
+    },
+    "/users/{userId}/savedPosts/{postId}": {
+      "schema": { "$ref": "#/entities/SavedPost" },
+      "description": "User bookmarked posts"
+    },
+    "/postReports/{reportId}": {
+      "schema": { "$ref": "#/entities/PostReport" },
+      "description": "Reported posts for moderation"
+    },
+    "/conversations/{memberUid}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Private 1:1 conversation summary between member and admin"
+    },
+    "/conversations/{memberUid}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/DirectMessage" },
+      "description": "Private messages in member-admin inbox"
+    },
+    "/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/WorkTask" },
+      "description": "Assigned tasks and submissions"
+    },
+    "/tasks/{taskId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/TaskComment" },
+      "description": "Task discussion remarks"
+    },
+    "/creators/{creatorId}": {
+      "schema": { "$ref": "#/entities/CreatorRecord" },
+      "description": "YouTube creator outreach register"
+    },
+    "/targets/{targetId}": {
+      "schema": { "$ref": "#/entities/WorkTarget" },
+      "description": "Daily, weekly, monthly, and custom targets"
+    },
+    "/users/{userId}/personalNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/PersonalNote" },
+      "description": "Member personal work notes and checklists"
+    },
+    "/wallets/{userId}": {
+      "schema": { "$ref": "#/entities/Wallet" },
+      "description": "Private member wallet balances"
+    },
+    "/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/WalletTransaction" },
+      "description": "Immutable wallet transaction ledger"
+    },
+    "/withdrawals/{withdrawalId}": {
+      "schema": { "$ref": "#/entities/WithdrawalRequest" },
+      "description": "Member UPI withdrawal requests"
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "Event notifications per member"
+    },
+    "/supportTickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "Member support tickets"
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Admin announcements"
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable admin audit log"
+    }
+  }
+}

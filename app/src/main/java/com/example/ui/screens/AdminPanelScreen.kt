@@ -1,0 +1,1119 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.HourglassTop
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.TaskAlt
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.model.AppSettings
+import com.example.data.model.AuditLog
+import com.example.data.model.MemberRole
+import com.example.data.model.MemberStatus
+import com.example.data.model.PostReport
+import com.example.data.model.ReportStatus
+import com.example.data.model.SocialPost
+import com.example.data.model.SupportTicket
+import com.example.data.model.TaskStatus
+import com.example.data.model.TicketStatus
+import com.example.data.model.UserProfile
+import com.example.data.model.Wallet
+import com.example.data.model.WithdrawalRequest
+import com.example.data.model.WithdrawalStatus
+import com.example.data.model.WorkTarget
+import com.example.data.model.WorkTask
+import com.example.ui.components.BadgeTone
+import com.example.ui.components.EmptyStateView
+import com.example.ui.components.FullScreenImageDialog
+import com.example.ui.components.MemberAvatar
+import com.example.ui.components.MemberCodeBadge
+import com.example.ui.components.MetricTile
+import com.example.ui.components.SectionCard
+import com.example.ui.components.StatusPill
+import com.example.ui.components.formatTimestamp
+import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.StatusError
+import com.example.ui.theme.StatusInfo
+import com.example.ui.theme.StatusSuccess
+import com.example.ui.theme.StatusWarning
+import com.example.ui.viewmodel.AdminViewModel
+import com.example.ui.viewmodel.HomeFeedViewModel
+import com.example.ui.viewmodel.UiState
+import com.example.ui.viewmodel.WalletViewModel
+import com.example.ui.viewmodel.WorkViewModel
+
+private enum class AdminTab(val label: String) {
+    OVERVIEW("Overview"),
+    MEMBERS("Members"),
+    WORK("Work & Tasks"),
+    PAYMENTS("Payments"),
+    SYSTEM("System & Desk")
+}
+
+@Composable
+fun AdminPanelScreen(
+    adminActor: UserProfile,
+    currentAdminIdentifier: String,
+    unreadInboxCount: Int,
+    settings: AppSettings,
+    supportTickets: List<SupportTicket>,
+    adminViewModel: AdminViewModel,
+    feedViewModel: HomeFeedViewModel,
+    workViewModel: WorkViewModel,
+    walletViewModel: WalletViewModel,
+    onOpenInbox: () -> Unit,
+    onMessageMember: (String) -> Unit,
+    onUpdateAdminCredentials: (newIdentifier: String, newPassword: String, onError: (String) -> Unit, onSuccess: () -> Unit) -> Unit,
+    onShowToast: (String) -> Unit,
+    onLockOrLogout: () -> Unit
+) {
+
+    val membersState by adminViewModel.allMembers.collectAsStateWithLifecycle()
+    val reportsState by adminViewModel.postReports.collectAsStateWithLifecycle()
+    val auditState by adminViewModel.auditLogs.collectAsStateWithLifecycle()
+    val postsState by feedViewModel.posts.collectAsStateWithLifecycle()
+    val tasksState by workViewModel.tasks.collectAsStateWithLifecycle()
+    val creatorsState by workViewModel.creators.collectAsStateWithLifecycle()
+    val targetsState by workViewModel.targets.collectAsStateWithLifecycle()
+    val walletsState by walletViewModel.allWallets.collectAsStateWithLifecycle()
+    val txState by walletViewModel.transactions.collectAsStateWithLifecycle()
+    val wdState by walletViewModel.withdrawals.collectAsStateWithLifecycle()
+
+    val members = (membersState as? UiState.Success)?.data ?: emptyList()
+    val reports = (reportsState as? UiState.Success)?.data ?: emptyList()
+    val auditLogs = (auditState as? UiState.Success)?.data ?: emptyList()
+    val posts = (postsState as? UiState.Success)?.data ?: emptyList()
+    val tasks = (tasksState as? UiState.Success)?.data ?: emptyList()
+    val creators = (creatorsState as? UiState.Success)?.data ?: emptyList()
+    val targets = (targetsState as? UiState.Success)?.data ?: emptyList()
+    val wallets = (walletsState as? UiState.Success)?.data ?: emptyList()
+    val transactions = (txState as? UiState.Success)?.data ?: emptyList()
+    val withdrawals = (wdState as? UiState.Success)?.data ?: emptyList()
+
+    var activeTab by remember { mutableStateOf(AdminTab.OVERVIEW) }
+    var memberFilterSeed by remember { mutableStateOf("ALL") }
+    var workModeSeed by remember { mutableStateOf("BY_MEMBER") }
+    var workTaskFilterSeed by remember { mutableStateOf("ALL") }
+    var paymentModeSeed by remember { mutableStateOf("WALLETS") }
+    var systemModeSeed by remember { mutableStateOf("SUPPORT") }
+
+    // Shared 360° Inspector & Quick-Action Modals
+    var inspectingMember by remember { mutableStateOf<UserProfile?>(null) }
+    var showAssignDialogFor by remember { mutableStateOf<Pair<Boolean, UserProfile?>?>(null) }
+    var quickPayTarget by remember { mutableStateOf<Pair<UserProfile, Wallet>?>(null) }
+    var reviewTaskTarget by remember { mutableStateOf<WorkTask?>(null) }
+    var processWdTarget by remember { mutableStateOf<WithdrawalRequest?>(null) }
+    var previewImage by remember { mutableStateOf<String?>(null) }
+
+    val pendingMembersCount = members.count { it.statusEnum == MemberStatus.PENDING }
+    val submittedTasksCount = tasks.count { it.statusEnum == TaskStatus.SUBMITTED }
+    val activeWithdrawalsCount = withdrawals.count {
+        it.statusEnum in listOf(WithdrawalStatus.PENDING, WithdrawalStatus.APPROVED, WithdrawalStatus.PROCESSING)
+    }
+    val openDeskCount = reports.count { it.status == ReportStatus.OPEN.name } +
+        supportTickets.count { it.statusEnum != TicketStatus.RESOLVED }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 1.dp) {
+            Column(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer
+                    ) {
+                        Icon(
+                            Icons.Filled.AdminPanelSettings,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(8.dp).size(22.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Admin Command Center", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text(
+                            "${adminActor.fullName} · ${adminActor.memberCode} · Dedicated Admin Portal",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    IconButton(onClick = onOpenInbox, modifier = Modifier.minimumInteractiveComponentSize().testTag("admin_inbox_button")) {
+                        BadgedBox(
+                            badge = {
+                                if (unreadInboxCount > 0) {
+                                    Badge(containerColor = MaterialTheme.colorScheme.secondary) {
+                                        Text("$unreadInboxCount", color = Color.White)
+                                    }
+                                }
+                            }
+                        ) {
+                            Icon(Icons.Filled.Forum, contentDescription = "Member Inbox")
+                        }
+                    }
+                    IconButton(onClick = onLockOrLogout, modifier = Modifier.minimumInteractiveComponentSize().testTag("admin_logout_button")) {
+                        Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Switch Account / Logout")
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AdminTab.entries.forEach { tab ->
+                        val countHint = when (tab) {
+                            AdminTab.MEMBERS -> if (pendingMembersCount > 0) " ($pendingMembersCount!)" else ""
+                            AdminTab.WORK -> if (submittedTasksCount > 0) " ($submittedTasksCount!)" else ""
+                            AdminTab.PAYMENTS -> if (activeWithdrawalsCount > 0) " ($activeWithdrawalsCount!)" else ""
+                            AdminTab.SYSTEM -> if (openDeskCount > 0) " ($openDeskCount)" else ""
+                            else -> ""
+                        }
+                        FilterChip(
+                            selected = activeTab == tab,
+                            onClick = { activeTab = tab },
+                            label = { Text("${tab.label}$countHint") },
+                            modifier = Modifier.testTag("admin_tab_${tab.name.lowercase()}")
+                        )
+                    }
+                }
+            }
+        }
+
+        Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+            Box(modifier = Modifier.widthIn(max = 860.dp).fillMaxSize()) {
+                AnimatedContent(
+                    targetState = activeTab,
+                    transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(150)) },
+                    label = "admin_main_tabs"
+                ) { tab ->
+                    when (tab) {
+                        AdminTab.OVERVIEW -> AdminOverviewTab(
+                            members = members,
+                            tasks = tasks,
+                            targets = targets,
+                            wallets = wallets,
+                            withdrawals = withdrawals,
+                            reports = reports,
+                            supportTickets = supportTickets,
+                            onJumpToPendingMembers = {
+                                memberFilterSeed = "PENDING"
+                                activeTab = AdminTab.MEMBERS
+                            },
+                            onJumpToReviewTasks = {
+                                workModeSeed = "TASKS"
+                                workTaskFilterSeed = "SUBMITTED"
+                                activeTab = AdminTab.WORK
+                            },
+                            onJumpToPayouts = {
+                                paymentModeSeed = "WITHDRAWALS"
+                                activeTab = AdminTab.PAYMENTS
+                            },
+                            onJumpToDesk = {
+                                systemModeSeed = "SUPPORT"
+                                activeTab = AdminTab.SYSTEM
+                            },
+                            onInspectMember = { inspectingMember = it }
+                        )
+
+                        AdminTab.MEMBERS -> AdminMembersTab(
+                            members = members,
+                            wallets = wallets,
+                            tasks = tasks,
+                            initialFilter = memberFilterSeed,
+                            onInspectMember = { inspectingMember = it },
+                            onQuickPay = { m, w -> quickPayTarget = m to w },
+                            onQuickAssign = { m -> showAssignDialogFor = true to m },
+                            onMessageMember = onMessageMember
+                        )
+
+                        AdminTab.WORK -> AdminWorkControlTab(
+                            adminActor = adminActor,
+                            members = members,
+                            tasks = tasks,
+                            creators = creators,
+                            targets = targets,
+                            workViewModel = workViewModel,
+                            initialSubMode = workModeSeed,
+                            initialTaskFilter = workTaskFilterSeed,
+                            onInspectMember = { inspectingMember = it },
+                            onQuickAssignForMember = { m -> showAssignDialogFor = true to m }
+                        )
+
+                        AdminTab.PAYMENTS -> AdminPaymentsCenterTab(
+                            adminActor = adminActor,
+                            members = members,
+                            wallets = wallets,
+                            transactions = transactions,
+                            withdrawals = withdrawals,
+                            walletViewModel = walletViewModel,
+                            initialSubMode = paymentModeSeed,
+                            onInspectMember = { inspectingMember = it },
+                            onShowToast = onShowToast
+                        )
+
+                        AdminTab.SYSTEM -> AdminSystemAndDeskTab(
+                            adminActor = adminActor,
+                            currentAdminIdentifier = currentAdminIdentifier,
+                            settings = settings,
+                            members = members,
+                            posts = posts,
+                            reports = reports,
+                            supportTickets = supportTickets,
+                            auditLogs = auditLogs,
+                            initialSubMode = systemModeSeed,
+                            adminViewModel = adminViewModel,
+                            feedViewModel = feedViewModel,
+                            onUpdateAdminCredentials = onUpdateAdminCredentials
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    inspectingMember?.let { member ->
+        val wallet = wallets.firstOrNull { it.memberUid == member.uid }
+            ?: Wallet(memberUid = member.uid, memberCode = member.memberCode)
+        AdminMemberDetailSheet(
+            adminActor = adminActor,
+            member = member,
+            wallet = wallet,
+            memberTasks = tasks.filter { it.assignedToUid == member.uid },
+            memberCreators = creators.filter { it.assignedToUid == member.uid },
+            memberTargets = targets.filter { it.memberUid == member.uid || it.scopeType == "TEAM" },
+            memberTransactions = transactions.filter { it.memberUid == member.uid },
+            memberWithdrawals = withdrawals.filter { it.memberUid == member.uid },
+            memberTickets = supportTickets.filter { it.memberUid == member.uid },
+            adminViewModel = adminViewModel,
+            onMessageMember = onMessageMember,
+            onQuickAssignTask = { targetMem -> showAssignDialogFor = true to targetMem },
+            onQuickPayWallet = { targetMem, w -> quickPayTarget = targetMem to w },
+            onReviewTask = { t -> reviewTaskTarget = t },
+            onProcessWithdrawal = { wd -> processWdTarget = wd },
+            onDismiss = { inspectingMember = null }
+        )
+    }
+
+    showAssignDialogFor?.let { (_, initialMember) ->
+        AdminAssignTaskDialog(
+            adminActor = adminActor,
+            members = members,
+            initialSelectedMember = initialMember,
+            workViewModel = workViewModel,
+            onDismiss = { showAssignDialogFor = null }
+        )
+    }
+
+    quickPayTarget?.let { (member, wallet) ->
+        AdminAdjustWalletDialog(
+            adminActor = adminActor,
+            memberName = member.fullName,
+            wallet = wallet,
+            walletViewModel = walletViewModel,
+            onDismiss = { quickPayTarget = null }
+        )
+    }
+
+    reviewTaskTarget?.let { task ->
+        AdminReviewTaskDialog(
+            adminActor = adminActor,
+            task = task,
+            workViewModel = workViewModel,
+            onPreviewImage = { previewImage = it },
+            onDismiss = { reviewTaskTarget = null }
+        )
+    }
+
+    processWdTarget?.let { wd ->
+        val w = wallets.firstOrNull { it.memberUid == wd.memberUid }
+            ?: Wallet(memberUid = wd.memberUid, memberCode = wd.memberCode)
+        AdminProcessWithdrawalDialog(
+            adminActor = adminActor,
+            withdrawal = wd,
+            memberWallet = w,
+            walletViewModel = walletViewModel,
+            onDismiss = { processWdTarget = null }
+        )
+    }
+
+    previewImage?.let { img ->
+        FullScreenImageDialog(imageSource = img, onDismiss = { previewImage = null })
+    }
+}
+
+@Composable
+private fun AdminOverviewTab(
+    members: List<UserProfile>,
+    tasks: List<WorkTask>,
+    targets: List<WorkTarget>,
+    wallets: List<Wallet>,
+    withdrawals: List<WithdrawalRequest>,
+    reports: List<PostReport>,
+    supportTickets: List<SupportTicket>,
+    onJumpToPendingMembers: () -> Unit,
+    onJumpToReviewTasks: () -> Unit,
+    onJumpToPayouts: () -> Unit,
+    onJumpToDesk: () -> Unit,
+    onInspectMember: (UserProfile) -> Unit
+) {
+    val activeCount = members.count { it.statusEnum == MemberStatus.ACTIVE }
+    val pendingMemCount = members.count { it.statusEnum == MemberStatus.PENDING }
+    val submittedTasks = tasks.count { it.statusEnum == TaskStatus.SUBMITTED }
+    val openTasks = tasks.count { it.statusEnum in listOf(TaskStatus.PENDING, TaskStatus.ACCEPTED, TaskStatus.IN_PROGRESS, TaskStatus.PAUSED) }
+    val approvedTasks = tasks.count { it.statusEnum == TaskStatus.APPROVED }
+    val totalPayable = wallets.sumOf { it.availableBalance }
+    val pendingWd = withdrawals.filter { it.statusEnum in listOf(WithdrawalStatus.PENDING, WithdrawalStatus.APPROVED, WithdrawalStatus.PROCESSING) }
+    val openReports = reports.count { it.status == ReportStatus.OPEN.name }
+    val openTickets = supportTickets.count { it.statusEnum != TicketStatus.RESOLVED }
+    val targetAvg = if (targets.isEmpty()) 0 else targets.map { it.percentage }.average().toInt()
+
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                MetricTile("Team Members", "${members.size} ($activeCount Active)", Icons.Filled.Groups, MaterialTheme.colorScheme.primary, Modifier.weight(1f))
+                MetricTile("Work Check / Done", "$submittedTasks / $approvedTasks", Icons.Filled.TaskAlt, StatusSuccess, Modifier.weight(1f))
+            }
+        }
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                MetricTile("Team Payable", "₹$totalPayable", Icons.Filled.AccountBalanceWallet, MaterialTheme.colorScheme.primary, Modifier.weight(1f))
+                MetricTile("Payout Requests", "${pendingWd.size} (₹${pendingWd.sumOf { it.amount }})", Icons.Filled.Payments, StatusWarning, Modifier.weight(1f))
+            }
+        }
+
+        item {
+            Text("Action Center — Needs Your Check", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        }
+
+        if (pendingMemCount == 0 && submittedTasks == 0 && pendingWd.isEmpty() && openReports == 0 && openTickets == 0) {
+            item {
+                SectionCard {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = StatusSuccess, modifier = Modifier.size(24.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text("All queues clear", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "Open tasks running: $openTasks · Avg target progress: $targetAvg%",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            if (submittedTasks > 0) {
+                item {
+                    ActionQueueRow(
+                        title = "$submittedTasks Submitted Work Ready to Verify",
+                        subtitle = "Review proofs and approve rewards",
+                        icon = Icons.Filled.TaskAlt,
+                        accent = StatusInfo,
+                        onClick = onJumpToReviewTasks
+                    )
+                }
+            }
+            if (pendingWd.isNotEmpty()) {
+                item {
+                    ActionQueueRow(
+                        title = "${pendingWd.size} Pending Payout Requests (₹${pendingWd.sumOf { it.amount }})",
+                        subtitle = "Process and record payment references",
+                        icon = Icons.Filled.Payments,
+                        accent = StatusWarning,
+                        onClick = onJumpToPayouts
+                    )
+                }
+            }
+            if (pendingMemCount > 0) {
+                item {
+                    ActionQueueRow(
+                        title = "$pendingMemCount Member Approval Pending",
+                        subtitle = "Activate or review new registrations",
+                        icon = Icons.Filled.HourglassTop,
+                        accent = MaterialTheme.colorScheme.primary,
+                        onClick = onJumpToPendingMembers
+                    )
+                }
+            }
+            if (openReports > 0 || openTickets > 0) {
+                item {
+                    ActionQueueRow(
+                        title = "$openTickets Support Tickets · $openReports Post Reports",
+                        subtitle = "Respond to team help requests and moderation",
+                        icon = Icons.Filled.Campaign,
+                        accent = StatusError,
+                        onClick = onJumpToDesk
+                    )
+                }
+            }
+        }
+
+        item {
+            Spacer(Modifier.height(4.dp))
+            Text("Quick Member Data Inspector (${members.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        }
+        items(members.take(12), key = { "ov_${it.uid}" }) { member ->
+            val w = wallets.firstOrNull { it.memberUid == member.uid }
+            val activeWork = tasks.count {
+                it.assignedToUid == member.uid && it.statusEnum in listOf(
+                    TaskStatus.PENDING, TaskStatus.ACCEPTED, TaskStatus.IN_PROGRESS, TaskStatus.SUBMITTED
+                )
+            }
+            SectionCard(modifier = Modifier.clickable { onInspectMember(member) }, contentPadding = PaddingValues(14.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    MemberAvatar(member.fullName, member.photoUrl, size = 40.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(member.fullName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            MemberCodeBadge(member.memberCode)
+                        }
+                        Text(
+                            "Bal ₹${w?.availableBalance ?: 0} · Open Work: $activeWork · Done: ${member.totalCompletedWork}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    StatusPill(
+                        member.status,
+                        when (member.statusEnum) {
+                            MemberStatus.ACTIVE -> BadgeTone.SUCCESS
+                            MemberStatus.PENDING -> BadgeTone.WARNING
+                            MemberStatus.BLOCKED -> BadgeTone.ERROR
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActionQueueRow(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().clickable { onClick() },
+        shape = RoundedCornerShape(18.dp),
+        color = accent.copy(alpha = 0.09f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.28f))
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(shape = RoundedCornerShape(12.dp), color = accent.copy(alpha = 0.16f)) {
+                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.padding(8.dp).size(20.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Open", tint = accent)
+        }
+    }
+}
+
+@Composable
+private fun AdminMembersTab(
+    members: List<UserProfile>,
+    wallets: List<Wallet>,
+    tasks: List<WorkTask>,
+    initialFilter: String = "ALL",
+    onInspectMember: (UserProfile) -> Unit,
+    onQuickPay: (UserProfile, Wallet) -> Unit,
+    onQuickAssign: (UserProfile) -> Unit,
+    onMessageMember: (String) -> Unit
+) {
+    var search by remember { mutableStateOf("") }
+    var filter by remember(initialFilter) { mutableStateOf(initialFilter) }
+
+    val filtered = remember(members, search, filter) {
+        val q = search.trim().lowercase()
+        members.filter { m ->
+            val matchesFilter = when (filter) {
+                "ACTIVE" -> m.statusEnum == MemberStatus.ACTIVE
+                "PENDING" -> m.statusEnum == MemberStatus.PENDING
+                "BLOCKED" -> m.statusEnum == MemberStatus.BLOCKED
+                "ADMIN" -> m.roleEnum == MemberRole.ADMIN
+                else -> true
+            }
+            val matchesQuery = q.isBlank() ||
+                m.memberCode.lowercase().contains(q) ||
+                m.fullName.lowercase().contains(q) ||
+                m.username.lowercase().contains(q) ||
+                (m.phoneNumber?.lowercase()?.contains(q) == true) ||
+                m.email.lowercase().contains(q)
+            matchesFilter && matchesQuery
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        OutlinedTextField(
+            value = search,
+            onValueChange = { search = it },
+            label = { Text("Search by Name, YT Code, Phone, or Email") },
+            leadingIcon = { Icon(Icons.Filled.Search, null) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("admin_member_search")
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            listOf(
+                "ALL" to "All (${members.size})",
+                "ACTIVE" to "Active",
+                "PENDING" to "Pending",
+                "BLOCKED" to "Blocked",
+                "ADMIN" to "Admins"
+            ).forEach { (key, label) ->
+                FilterChip(selected = filter == key, onClick = { filter = key }, label = { Text(label) })
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+
+        if (filtered.isEmpty()) {
+            EmptyStateView("No matching members", "Try clearing filters or searching another name or YT code.")
+        } else {
+            LazyColumn(
+                contentPadding = PaddingValues(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                items(filtered, key = { it.uid }) { m ->
+                    val w = wallets.firstOrNull { it.memberUid == m.uid } ?: Wallet(memberUid = m.uid, memberCode = m.memberCode)
+                    val openWork = tasks.count {
+                        it.assignedToUid == m.uid && it.statusEnum in listOf(
+                            TaskStatus.PENDING, TaskStatus.ACCEPTED, TaskStatus.IN_PROGRESS, TaskStatus.SUBMITTED
+                        )
+                    }
+                    val tone = when (m.statusEnum) {
+                        MemberStatus.ACTIVE -> BadgeTone.SUCCESS
+                        MemberStatus.PENDING -> BadgeTone.WARNING
+                        MemberStatus.BLOCKED -> BadgeTone.ERROR
+                    }
+                    SectionCard(modifier = Modifier.clickable { onInspectMember(m) }) {
+                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            MemberAvatar(m.fullName, m.photoUrl, size = 44.dp)
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(m.fullName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    MemberCodeBadge(m.memberCode)
+                                }
+                                Text(
+                                    buildString {
+                                        append(m.role)
+                                        if (!m.phoneNumber.isNullOrBlank()) append(" · ${m.phoneNumber}")
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    "Bal ₹${w.availableBalance} · Open Work: $openWork · Done: ${m.totalCompletedWork}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            StatusPill(m.status, tone)
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(onClick = { onInspectMember(m) }, shape = RoundedCornerShape(12.dp)) {
+                                Text("Full Data & Manage")
+                            }
+                            OutlinedButton(onClick = { onQuickAssign(m) }, shape = RoundedCornerShape(12.dp)) {
+                                Text("+ Work")
+                            }
+                            OutlinedButton(onClick = { onQuickPay(m, w) }, shape = RoundedCornerShape(12.dp)) {
+                                Text("Pay")
+                            }
+                            OutlinedButton(onClick = { onMessageMember(m.uid) }, shape = RoundedCornerShape(12.dp)) {
+                                Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Chat")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminSystemAndDeskTab(
+    adminActor: UserProfile,
+    currentAdminIdentifier: String,
+    settings: AppSettings,
+    members: List<UserProfile>,
+    posts: List<SocialPost>,
+    reports: List<PostReport>,
+    supportTickets: List<SupportTicket>,
+    auditLogs: List<AuditLog>,
+    initialSubMode: String = "SUPPORT",
+    adminViewModel: AdminViewModel,
+    feedViewModel: HomeFeedViewModel,
+    onUpdateAdminCredentials: (newIdentifier: String, newPassword: String, onError: (String) -> Unit, onSuccess: () -> Unit) -> Unit
+) {
+    var subMode by remember(initialSubMode) { mutableStateOf(initialSubMode) }
+
+    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilterChip(selected = subMode == "SUPPORT", onClick = { subMode = "SUPPORT" }, label = { Text("Support & News (${supportTickets.size})") })
+            FilterChip(selected = subMode == "MODERATION", onClick = { subMode = "MODERATION" }, label = { Text("Moderation (${reports.size})") })
+            FilterChip(selected = subMode == "SETTINGS", onClick = { subMode = "SETTINGS" }, label = { Text("App Settings & Audit") })
+        }
+        Spacer(Modifier.height(10.dp))
+
+        AnimatedContent(
+            targetState = subMode,
+            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+            label = "admin_system_submode",
+            modifier = Modifier.weight(1f)
+        ) { mode ->
+            when (mode) {
+                "MODERATION" -> AdminModerationTab(reports, posts, adminViewModel, feedViewModel)
+                "SUPPORT" -> AdminSupportAndNewsTab(adminActor, members, supportTickets, adminViewModel)
+                else -> AdminSettingsAndAuditTab(
+                    adminActor = adminActor,
+                    currentAdminIdentifier = currentAdminIdentifier,
+                    settings = settings,
+                    auditLogs = auditLogs,
+                    adminViewModel = adminViewModel,
+                    onUpdateAdminCredentials = onUpdateAdminCredentials
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminModerationTab(
+    reports: List<PostReport>,
+    posts: List<SocialPost>,
+    adminViewModel: AdminViewModel,
+    feedViewModel: HomeFeedViewModel
+) {
+    LazyColumn(
+        contentPadding = PaddingValues(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Text("Reported Content (${reports.size})", style = MaterialTheme.typography.titleMedium)
+        }
+        if (reports.isEmpty()) {
+            item { EmptyStateView("No post reports", "Member-reported posts appear here for admin review.") }
+        } else {
+            items(reports, key = { it.id }) { rep ->
+                SectionCard {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Reported by ${rep.reporterName}", style = MaterialTheme.typography.titleSmall)
+                        StatusPill(rep.status, if (rep.status == ReportStatus.OPEN.name) BadgeTone.WARNING else BadgeTone.SUCCESS)
+                    }
+                    Text("Reason: ${rep.reason}", style = MaterialTheme.typography.bodyMedium)
+                    if (!rep.postSnippet.isNullOrBlank()) {
+                        Text("Post: \"${rep.postSnippet}\"", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (rep.status == ReportStatus.OPEN.name) {
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { adminViewModel.resolveReport(rep.id, ReportStatus.DISMISSED, null) }) {
+                                Text("Dismiss")
+                            }
+                            Button(
+                                onClick = { adminViewModel.resolveReport(rep.id, ReportStatus.REVIEWED, rep.postId) },
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                            ) { Text("Remove Post") }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Spacer(Modifier.height(6.dp))
+            Text("Quick Feed Controls (${posts.size})", style = MaterialTheme.typography.titleMedium)
+        }
+        items(posts.take(20), key = { "mod_${it.id}" }) { post ->
+            SectionCard {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("${post.authorName} (${post.authorMemberCode})", style = MaterialTheme.typography.titleSmall)
+                        Text(post.text.ifBlank { "[Photo Post]" }, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    Row {
+                        IconButton(onClick = { feedViewModel.togglePin(post.id, !post.pinned) }) {
+                            Icon(Icons.Filled.PushPin, contentDescription = "Pin", tint = if (post.pinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline)
+                        }
+                        IconButton(onClick = { feedViewModel.deletePost(post.id) }) {
+                            Icon(Icons.Filled.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminSupportAndNewsTab(
+    adminActor: UserProfile,
+    members: List<UserProfile>,
+    tickets: List<SupportTicket>,
+    adminViewModel: AdminViewModel
+) {
+    var announceTitle by remember { mutableStateOf("") }
+    var announceBody by remember { mutableStateOf("") }
+    var announcePriority by remember { mutableStateOf("NORMAL") }
+    var replyTarget by remember { mutableStateOf<SupportTicket?>(null) }
+
+    LazyColumn(
+        contentPadding = PaddingValues(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            SectionCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Campaign, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Publish Team Announcement", style = MaterialTheme.typography.titleMedium)
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(value = announceTitle, onValueChange = { announceTitle = it }, label = { Text("Announcement Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(value = announceBody, onValueChange = { announceBody = it }, label = { Text("Announcement Message") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    FilterChip(selected = announcePriority == "NORMAL", onClick = { announcePriority = "NORMAL" }, label = { Text("NORMAL") })
+                    FilterChip(selected = announcePriority == "URGENT", onClick = { announcePriority = "URGENT" }, label = { Text("URGENT") })
+                    Spacer(Modifier.weight(1f))
+                    Button(
+                        onClick = {
+                            adminViewModel.publishAnnouncement(
+                                announceTitle, announceBody, announcePriority,
+                                members.map { it.uid }, adminActor
+                            ) {
+                                announceTitle = ""
+                                announceBody = ""
+                            }
+                        },
+                        enabled = announceTitle.trim().length >= 2 && announceBody.trim().length >= 2
+                    ) { Text("Publish") }
+                }
+            }
+        }
+
+        item {
+            Text("Support Tickets (${tickets.size})", style = MaterialTheme.typography.titleMedium)
+        }
+        if (tickets.isEmpty()) {
+            item { EmptyStateView("No support tickets", "Member support requests appear here.") }
+        } else {
+            items(tickets, key = { it.id }) { tk ->
+                SectionCard {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("${tk.ticketCode} · ${tk.memberName} (${tk.memberCode})", style = MaterialTheme.typography.titleSmall)
+                        StatusPill(tk.status, if (tk.statusEnum == TicketStatus.RESOLVED) BadgeTone.SUCCESS else BadgeTone.WARNING)
+                    }
+                    Text("${tk.category}: ${tk.description}", style = MaterialTheme.typography.bodySmall)
+                    if (!tk.adminReply.isNullOrBlank()) {
+                        Text("Reply: ${tk.adminReply}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedButton(onClick = { replyTarget = tk }) { Text("Reply / Update Status") }
+                }
+            }
+        }
+    }
+
+    val activeTk = replyTarget
+    if (activeTk != null) {
+        var replyText by remember { mutableStateOf(activeTk.adminReply.orEmpty()) }
+        var status by remember { mutableStateOf(TicketStatus.RESOLVED) }
+        AlertDialog(
+            onDismissRequest = { replyTarget = null },
+            title = { Text("Reply ${activeTk.ticketCode}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(activeTk.description, style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TicketStatus.entries.forEach { st ->
+                            FilterChip(selected = status == st, onClick = { status = st }, label = { Text(st.name) })
+                        }
+                    }
+                    OutlinedTextField(value = replyText, onValueChange = { replyText = it }, label = { Text("Admin Reply *") }, minLines = 2)
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        adminViewModel.replySupportTicket(activeTk, replyText, status, adminActor) {
+                            replyTarget = null
+                        }
+                    },
+                    enabled = replyText.isNotBlank()
+                ) { Text("Send Reply") }
+            },
+            dismissButton = { TextButton(onClick = { replyTarget = null }) { Text("Cancel") } }
+        )
+    }
+}
+
+@Composable
+private fun AdminSettingsAndAuditTab(
+    adminActor: UserProfile,
+    currentAdminIdentifier: String,
+    settings: AppSettings,
+    auditLogs: List<AuditLog>,
+    adminViewModel: AdminViewModel,
+    onUpdateAdminCredentials: (newIdentifier: String, newPassword: String, onError: (String) -> Unit, onSuccess: () -> Unit) -> Unit
+) {
+    var appName by remember(settings.appName) { mutableStateOf(settings.appName) }
+    var bannerText by remember(settings.announcement) { mutableStateOf(settings.announcement) }
+    var minWdStr by remember(settings.minWithdrawalAmount) { mutableStateOf(settings.minWithdrawalAmount.toString()) }
+    var replyHoursStr by remember(settings.supportReplyTargetHours) { mutableStateOf(settings.supportReplyTargetHours.toString()) }
+    var maintenance by remember(settings.maintenanceMode) { mutableStateOf(settings.maintenanceMode) }
+    var allowReg by remember(settings.allowRegistration) { mutableStateOf(settings.allowRegistration) }
+    var requireApproval by remember(settings.requireAdminApproval) { mutableStateOf(settings.requireAdminApproval) }
+    var allowPost by remember(settings.allowPosting) { mutableStateOf(settings.allowPosting) }
+    var termsText by remember(settings.termsSummary) { mutableStateOf(settings.termsSummary) }
+    var privacyText by remember(settings.privacySummary) { mutableStateOf(settings.privacySummary) }
+
+    var newAdminId by remember(currentAdminIdentifier) { mutableStateOf(currentAdminIdentifier) }
+    var newAdminPass by remember { mutableStateOf("") }
+    var credError by remember { mutableStateOf<String?>(null) }
+
+    LazyColumn(
+        contentPadding = PaddingValues(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            SectionCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Separate Admin Login Credentials", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Is username/mobile aur password se login karne par seedha Admin App khulta hai. Normal user login se sirf User App khulta hai.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = newAdminId,
+                    onValueChange = { input ->
+                        credError = null
+                        newAdminId = input.filter { it.isLetterOrDigit() || it in "._-+" }.take(60)
+                    },
+                    label = { Text("Admin Username or Mobile Number") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = newAdminPass,
+                    onValueChange = { newAdminPass = it; credError = null },
+                    label = { Text("New Admin Password (min 6 chars)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (!credError.isNullOrBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(credError ?: "", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        onUpdateAdminCredentials(
+                            newAdminId,
+                            newAdminPass,
+                            { err -> credError = err },
+                            { newAdminPass = ""; credError = null }
+                        )
+                    },
+                    enabled = newAdminId.trim().length >= 3 && newAdminPass.length >= 6,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Update Separate Admin Login") }
+            }
+        }
+
+        item {
+            SectionCard {
+                Text("Global Platform Controls", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(value = appName, onValueChange = { appName = it }, label = { Text("App Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(value = bannerText, onValueChange = { bannerText = it }, label = { Text("Pinned Home Banner Text") }, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = minWdStr,
+                        onValueChange = { ch -> minWdStr = ch.filter { it.isDigit() } },
+                        label = { Text("Min Payout ₹") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = replyHoursStr,
+                        onValueChange = { ch -> replyHoursStr = ch.filter { it.isDigit() } },
+                        label = { Text("Support SLA Hours") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
+                        singleLine = true
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                AdminSwitchRow("Maintenance Mode (Locks non-admins)", maintenance) { maintenance = it }
+                AdminSwitchRow("Allow New Registrations", allowReg) { allowReg = it }
+                AdminSwitchRow("Require Admin Approval on Signup", requireApproval) { requireApproval = it }
+                AdminSwitchRow("Allow Posting on Home Feed", allowPost) { allowPost = it }
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(value = termsText, onValueChange = { termsText = it }, label = { Text("Terms Summary") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(value = privacyText, onValueChange = { privacyText = it }, label = { Text("Privacy Summary") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = {
+                        adminViewModel.saveGlobalSettings(
+                            settings.copy(
+                                appName = appName.ifBlank { "yteem" },
+                                announcement = bannerText,
+                                maintenanceMode = maintenance,
+                                allowRegistration = allowReg,
+                                requireAdminApproval = requireApproval,
+                                allowPosting = allowPost,
+                                minWithdrawalAmount = minWdStr.toLongOrNull() ?: 100L,
+                                supportReplyTargetHours = replyHoursStr.toLongOrNull() ?: 2L,
+                                termsSummary = termsText,
+                                privacySummary = privacyText
+                            ),
+                            adminActor
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Save Global Settings") }
+            }
+        }
+
+        item {
+            Text("Admin Audit Logs (${auditLogs.size})", style = MaterialTheme.typography.titleMedium)
+        }
+        items(auditLogs.take(30), key = { it.id }) { log ->
+            SectionCard {
+                Text("${log.action} · ${log.targetType}", style = MaterialTheme.typography.titleSmall)
+                Text(log.details, style = MaterialTheme.typography.bodySmall)
+                Text("${log.actorName} · ${formatTimestamp(log.createdAt)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminSwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
