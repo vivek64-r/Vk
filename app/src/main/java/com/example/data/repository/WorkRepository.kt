@@ -1,5 +1,6 @@
 package com.example.data.repository
 
+import com.example.data.model.AppTimestamp
 import com.example.data.model.CreatorContactStatus
 import com.example.data.model.CreatorRecord
 import com.example.data.model.PersonalNote
@@ -9,165 +10,97 @@ import com.example.data.model.TargetStatus
 import com.example.data.model.TaskComment
 import com.example.data.model.TaskPriority
 import com.example.data.model.TaskStatus
-import com.example.data.model.TxDirection
-import com.example.data.model.TxReasonCategory
-import com.example.data.model.TxStatus
 import com.example.data.model.UserProfile
-import com.example.data.model.Wallet
 import com.example.data.model.WorkTarget
 import com.example.data.model.WorkTask
-import com.google.firebase.Firebase
-import com.google.firebase.Timestamp
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.DocumentSnapshot
-import com.google.firebase.firestore.FieldValue
-import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.FirebaseFirestoreException
-import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.emitAll
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.tasks.await
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlin.math.abs
 
 class WorkRepository(
-    private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val client: SupabaseRestClient
 ) {
-    private fun requireUserId(): String =
-        auth.currentUser?.uid ?: throw IllegalStateException("User must be signed in with Google.")
-
-    fun observeTasks(uid: String, isAdmin: Boolean): Flow<List<WorkTask>> = flow {
-        requireUserId()
-        val query = if (isAdmin) {
-            db.collection("tasks")
-        } else {
-            db.collection("tasks").whereEqualTo("assignedToUid", uid)
+    fun observeTasks(uid: String, isAdmin: Boolean): Flow<List<WorkTask>> = client.observePolling(intervalMs = 4500L) {
+        client.requireUid()
+        val params = buildList {
+            if (!isAdmin) add("assigned_to_uid" to "eq.$uid")
+            add("order" to "created_at.desc")
         }
-        emitAll(
-            query.snapshots()
-                .map { snap ->
-                    snap.toObjects(WorkTask::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
-                }
-                .catch { error ->
-                    logStreamError(error, OperationType.LIST, "tasks", uid)
-                    throw error
-                }
-        )
+        client.select("yteem_tasks", params).mapObjects { it.toWorkTask() }
     }
 
-    fun observeTaskComments(taskId: String, uid: String, isAdmin: Boolean): Flow<List<TaskComment>> = flow {
-        requireUserId()
-        val path = "tasks/$taskId/comments"
-        val query = if (isAdmin) {
-            db.collection("tasks").document(taskId).collection("comments")
-        } else {
-            db.collection("tasks").document(taskId).collection("comments").whereEqualTo("assignedToUid", uid)
+    fun observeTaskComments(taskId: String, uid: String, isAdmin: Boolean): Flow<List<TaskComment>> = client.observePolling(intervalMs = 4000L) {
+        client.requireUid()
+        val params = buildList {
+            add("task_id" to "eq.$taskId")
+            if (!isAdmin) add("assigned_to_uid" to "eq.$uid")
+            add("order" to "created_at.asc")
         }
-        emitAll(
-            query.snapshots()
-                .map { snap ->
-                    snap.toObjects(TaskComment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .sortedBy { it.createdAt?.seconds ?: Long.MAX_VALUE }
-                }
-                .catch { error ->
-                    logStreamError(error, OperationType.LIST, path, uid)
-                    throw error
-                }
-        )
+        client.select("yteem_task_comments", params).mapObjects { it.toTaskComment() }
     }
 
-    fun observeCreators(uid: String, isAdmin: Boolean): Flow<List<CreatorRecord>> = flow {
-        requireUserId()
-        val query = if (isAdmin) {
-            db.collection("creators")
-        } else {
-            db.collection("creators").whereEqualTo("assignedToUid", uid)
+    fun observeCreators(uid: String, isAdmin: Boolean): Flow<List<CreatorRecord>> = client.observePolling(intervalMs = 5000L) {
+        client.requireUid()
+        val params = buildList {
+            if (!isAdmin) add("assigned_to_uid" to "eq.$uid")
+            add("order" to "created_at.desc")
         }
-        emitAll(
-            query.snapshots()
-                .map { snap ->
-                    snap.toObjects(CreatorRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
-                }
-                .catch { error ->
-                    logStreamError(error, OperationType.LIST, "creators", uid)
-                    throw error
-                }
-        )
+        client.select("yteem_creators", params).mapObjects { it.toCreatorRecord() }
     }
 
-    fun observeTargets(uid: String, isAdmin: Boolean): Flow<List<WorkTarget>> = flow {
-        requireUserId()
-        val query = if (isAdmin) {
-            db.collection("targets")
-        } else {
-            db.collection("targets").whereEqualTo("memberUid", uid)
+    fun observeTargets(uid: String, isAdmin: Boolean): Flow<List<WorkTarget>> = client.observePolling(intervalMs = 5000L) {
+        client.requireUid()
+        val params = buildList {
+            if (!isAdmin) add("member_uid" to "eq.$uid")
+            add("order" to "created_at.desc")
         }
-        emitAll(
-            query.snapshots()
-                .map { snap ->
-                    snap.toObjects(WorkTarget::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
-                }
-                .catch { error ->
-                    logStreamError(error, OperationType.LIST, "targets", uid)
-                    throw error
-                }
-        )
+        client.select("yteem_targets", params).mapObjects { it.toWorkTarget() }
     }
 
-    fun observePersonalNotes(uid: String): Flow<List<PersonalNote>> = flow {
-        requireUserId()
-        val path = "users/$uid/personalNotes"
-        emitAll(
-            db.collection("users").document(uid).collection("personalNotes")
-                .snapshots()
-                .map { snap ->
-                    snap.toObjects(PersonalNote::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .sortedByDescending { it.updatedAt?.seconds ?: 0L }
-                }
-                .catch { error ->
-                    logStreamError(error, OperationType.LIST, path, uid)
-                    throw error
-                }
-        )
+    fun observePersonalNotes(uid: String): Flow<List<PersonalNote>> = client.observePolling(intervalMs = 6000L) {
+        client.requireUid()
+        client.select("yteem_personal_notes", listOf("user_id" to "eq.$uid", "order" to "updated_at.desc"))
+            .mapObjects { it.toPersonalNote() }
     }
 
     // --- MEMBER TASK ACTIONS ---
 
     suspend fun updateTaskStatusByMember(taskId: String, status: TaskStatus): Result<Unit> = try {
-        requireUserId()
-        db.collection("tasks").document(taskId).update(
-            mapOf("status" to status.name, "updatedAt" to FieldValue.serverTimestamp())
-        ).await()
+        client.requireUid()
+        client.update(
+            "yteem_tasks",
+            listOf("id" to "eq.$taskId"),
+            JSONObject().apply {
+                put("status", status.name)
+                put("updated_at", AppTimestamp.now().toIsoString())
+            }
+        )
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        handleFirestoreError(e, OperationType.UPDATE, "tasks/$taskId")
+        handleFirestoreError(e, OperationType.UPDATE, "yteem_tasks/$taskId")
         Result.failure(e)
     }
 
     suspend fun toggleTaskFlags(taskId: String, isSaved: Boolean, isImportant: Boolean): Result<Unit> = try {
-        requireUserId()
-        db.collection("tasks").document(taskId).update(
-            mapOf(
-                "isSaved" to isSaved,
-                "isImportant" to isImportant,
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-        ).await()
+        client.requireUid()
+        client.update(
+            "yteem_tasks",
+            listOf("id" to "eq.$taskId"),
+            JSONObject().apply {
+                put("is_saved", isSaved)
+                put("is_important", isImportant)
+                put("updated_at", AppTimestamp.now().toIsoString())
+            }
+        )
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        handleFirestoreError(e, OperationType.UPDATE, "tasks/$taskId")
+        handleFirestoreError(e, OperationType.UPDATE, "yteem_tasks/$taskId")
         Result.failure(e)
     }
 
@@ -177,7 +110,7 @@ class WorkRepository(
         proofs: List<String>,
         asDraft: Boolean
     ): Result<Unit> = try {
-        requireUserId()
+        client.requireUid()
         val cleanText = submissionText.trim().take(3000)
         val cleanProofs = proofs.take(5)
         if (!asDraft) {
@@ -185,44 +118,43 @@ class WorkRepository(
                 "Please add work description or screenshot proof before submitting"
             }
         }
-        val updates = mutableMapOf<String, Any>(
-            "submissionText" to cleanText,
-            "submissionProofs" to cleanProofs,
-            "isDraft" to asDraft,
-            "status" to if (asDraft) TaskStatus.IN_PROGRESS.name else TaskStatus.SUBMITTED.name,
-            "updatedAt" to FieldValue.serverTimestamp()
-        )
-        if (!asDraft) {
-            updates["submittedAt"] = FieldValue.serverTimestamp()
+        val nowIso = AppTimestamp.now().toIsoString()
+        val updates = JSONObject().apply {
+            put("submission_text", cleanText)
+            put("submission_proofs", JSONArray(cleanProofs))
+            put("is_draft", asDraft)
+            put("status", if (asDraft) TaskStatus.IN_PROGRESS.name else TaskStatus.SUBMITTED.name)
+            put("updated_at", nowIso)
+            if (!asDraft) put("submitted_at", nowIso)
         }
-        db.collection("tasks").document(taskId).update(updates).await()
+        client.update("yteem_tasks", listOf("id" to "eq.$taskId"), updates)
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        handleFirestoreError(e, OperationType.UPDATE, "tasks/$taskId")
+        handleFirestoreError(e, OperationType.UPDATE, "yteem_tasks/$taskId")
         Result.failure(e)
     }
 
     suspend fun addTaskComment(task: WorkTask, author: UserProfile, text: String): Result<Unit> = try {
-        val uid = requireUserId()
+        val uid = client.requireUid()
         val clean = text.trim().take(1000)
         require(clean.isNotBlank()) { "Comment cannot be empty" }
-        db.collection("tasks").document(task.id).collection("comments").document().set(
-            mapOf(
-                "taskId" to task.id,
-                "assignedToUid" to task.assignedToUid,
-                "authorUid" to uid,
-                "authorName" to author.fullName,
-                "text" to clean,
-                "createdAt" to FieldValue.serverTimestamp()
-            )
-        ).await()
+        client.insert(
+            "yteem_task_comments",
+            JSONObject().apply {
+                put("task_id", task.id)
+                put("assigned_to_uid", task.assignedToUid)
+                put("author_uid", uid)
+                put("author_name", author.fullName.ifBlank { "Member" })
+                put("text", clean)
+            }
+        )
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        handleFirestoreError(e, OperationType.CREATE, "tasks/${task.id}/comments")
+        handleFirestoreError(e, OperationType.CREATE, "yteem_task_comments")
         Result.failure(e)
     }
 
@@ -238,7 +170,7 @@ class WorkRepository(
         notes: String,
         proofImage: String?
     ): Result<Unit> = try {
-        val uid = requireUserId()
+        client.requireUid()
         val cleanLink = channelLink.trim().take(300)
         val cleanChannel = channelName.trim().take(120)
         require(creatorName.trim().isNotEmpty()) { "Creator name is required" }
@@ -249,43 +181,24 @@ class WorkRepository(
             it.channelLink.equals(cleanLink, ignoreCase = true) ||
                 it.channelName.equals(cleanChannel, ignoreCase = true)
         }
-        require(!duplicate) { "Duplicate entry: this YouTube channel is already registered" }
+        require(!duplicate) { "Duplicate entry: this channel is already registered" }
 
-        val ref = db.collection("creators").document()
-        val code = "CR${(1000 + abs(ref.id.hashCode()) % 8999)}"
-        val payload = mapOf(
-            "creatorCode" to code,
-            "creatorName" to creatorName.trim().take(100),
-            "channelName" to cleanChannel,
-            "channelLink" to cleanLink,
-            "category" to category.trim().ifBlank { "General" }.take(60),
-            "assignedToUid" to ownerProfile.uid,
-            "assignedToCode" to ownerProfile.memberCode,
-            "contactStatus" to CreatorContactStatus.PENDING.name,
-            "notes" to notes.trim().take(2000),
-            "proofImage" to proofImage,
-            "verifiedByAdmin" to false,
-            "createdAt" to FieldValue.serverTimestamp(),
-            "updatedAt" to FieldValue.serverTimestamp()
-        ).filterValues { it != null }
-
-        val batch = db.batch()
-        batch.set(ref, payload)
-        if (ownerProfile.uid == uid) {
-            batch.update(
-                db.collection("users").document(uid),
-                mapOf(
-                    "totalCreators" to FieldValue.increment(1L),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-        }
-        batch.commit().await()
+        client.rpc(
+            "yteem_add_creator",
+            JSONObject().apply {
+                put("p_creator_name", creatorName.trim().take(100))
+                put("p_channel_name", cleanChannel)
+                put("p_channel_link", cleanLink)
+                put("p_category", category.trim().ifBlank { "General" }.take(60))
+                put("p_notes", notes.trim().take(2000))
+                put("p_proof_image", proofImage ?: JSONObject.NULL)
+            }
+        )
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        handleFirestoreError(e, OperationType.CREATE, "creators")
+        handleFirestoreError(e, OperationType.CREATE, "rpc/yteem_add_creator")
         Result.failure(e)
     }
 
@@ -295,78 +208,84 @@ class WorkRepository(
         notes: String,
         proofImage: String?
     ): Result<Unit> = try {
-        requireUserId()
-        val updates = mutableMapOf<String, Any>(
-            "contactStatus" to status.name,
-            "notes" to notes.trim().take(2000),
-            "updatedAt" to FieldValue.serverTimestamp()
-        )
-        if (!proofImage.isNullOrBlank()) updates["proofImage"] = proofImage
-        db.collection("creators").document(creatorId).update(updates).await()
+        client.requireUid()
+        val updates = JSONObject().apply {
+            put("contact_status", status.name)
+            put("notes", notes.trim().take(2000))
+            if (!proofImage.isNullOrBlank()) put("proof_image", proofImage)
+            put("updated_at", AppTimestamp.now().toIsoString())
+        }
+        client.update("yteem_creators", listOf("id" to "eq.$creatorId"), updates)
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        handleFirestoreError(e, OperationType.UPDATE, "creators/$creatorId")
+        handleFirestoreError(e, OperationType.UPDATE, "yteem_creators/$creatorId")
         Result.failure(e)
     }
 
     suspend fun adminVerifyCreator(creatorId: String, verified: Boolean): Result<Unit> = try {
-        requireUserId()
-        db.collection("creators").document(creatorId).update(
-            mapOf("verifiedByAdmin" to verified, "updatedAt" to FieldValue.serverTimestamp())
-        ).await()
+        client.requireUid()
+        client.update(
+            "yteem_creators",
+            listOf("id" to "eq.$creatorId"),
+            JSONObject().apply {
+                put("verified_by_admin", verified)
+                put("updated_at", AppTimestamp.now().toIsoString())
+            }
+        )
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        handleFirestoreError(e, OperationType.UPDATE, "creators/$creatorId")
+        handleFirestoreError(e, OperationType.UPDATE, "yteem_creators/$creatorId")
         Result.failure(e)
     }
 
     // --- PERSONAL NOTES / CHECKLIST ---
 
     suspend fun savePersonalNote(uid: String, title: String, content: String, done: Boolean, noteId: String? = null): Result<Unit> = try {
-        requireUserId()
+        client.requireUid()
         require(title.trim().isNotEmpty()) { "Note title is required" }
-        val col = db.collection("users").document(uid).collection("personalNotes")
+        val nowIso = AppTimestamp.now().toIsoString()
         if (noteId == null) {
-            col.document().set(
-                mapOf(
-                    "userId" to uid,
-                    "title" to title.trim().take(120),
-                    "content" to content.trim().take(2000),
-                    "checklistDone" to done,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            client.insert(
+                "yteem_personal_notes",
+                JSONObject().apply {
+                    put("user_id", uid)
+                    put("title", title.trim().take(120))
+                    put("content", content.trim().take(2000))
+                    put("checklist_done", done)
+                }
+            )
         } else {
-            col.document(noteId).update(
-                mapOf(
-                    "title" to title.trim().take(120),
-                    "content" to content.trim().take(2000),
-                    "checklistDone" to done,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            client.update(
+                "yteem_personal_notes",
+                listOf("id" to "eq.$noteId"),
+                JSONObject().apply {
+                    put("title", title.trim().take(120))
+                    put("content", content.trim().take(2000))
+                    put("checklist_done", done)
+                    put("updated_at", nowIso)
+                }
+            )
         }
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        handleFirestoreError(e, OperationType.WRITE, "users/$uid/personalNotes")
+        handleFirestoreError(e, OperationType.WRITE, "yteem_personal_notes")
         Result.failure(e)
     }
 
     suspend fun deletePersonalNote(uid: String, noteId: String): Result<Unit> = try {
-        requireUserId()
-        db.collection("users").document(uid).collection("personalNotes").document(noteId).delete().await()
+        client.requireUid()
+        client.delete("yteem_personal_notes", listOf("id" to "eq.$noteId", "user_id" to "eq.$uid"))
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        handleFirestoreError(e, OperationType.DELETE, "users/$uid/personalNotes/$noteId")
+        handleFirestoreError(e, OperationType.DELETE, "yteem_personal_notes/$noteId")
         Result.failure(e)
     }
 
@@ -378,77 +297,69 @@ class WorkRepository(
         title: String,
         instructions: String,
         priority: TaskPriority,
-        deadlineAt: Timestamp,
+        deadlineAt: AppTimestamp,
         rewardAmount: Long,
         attachmentData: String?
     ): Result<Unit> = try {
-        val actorUid = requireUserId()
+        val actorUid = client.requireUid()
         require(assignees.isNotEmpty()) { "Select at least one member" }
         require(title.trim().length >= 2) { "Task title is required" }
-
         require(rewardAmount in 0L..1_000_000L) { "Reward amount must be between ₹0 and ₹10,00,000" }
 
-        val batch = db.batch()
+        val safeReward = rewardAmount.coerceIn(0L, 1_000_000L)
+        val taskRows = JSONArray()
+        val notifRows = JSONArray()
         assignees.take(25).forEachIndexed { idx, member ->
-            val taskRef = db.collection("tasks").document()
-            val code = "WT${(1000 + abs((taskRef.id.hashCode() + idx)) % 8999)}"
-            val safeReward = rewardAmount.coerceIn(0L, 1_000_000L)
-            val payload = mapOf(
-                "taskCode" to code,
-                "title" to title.trim().take(160),
-                "instructions" to instructions.trim().take(4000),
-                "assignedByUid" to actorUid,
-                "assignedByName" to adminActor.fullName.ifBlank { "Admin" }.take(80),
-                "assignedToUid" to member.uid,
-                "assignedToCode" to member.memberCode,
-                "assignedToName" to member.fullName.ifBlank { "Member" }.take(80),
-                "priority" to priority.name,
-                "status" to TaskStatus.PENDING.name,
-                "deadlineAt" to deadlineAt,
-                "attachmentData" to attachmentData,
-                "submissionProofs" to emptyList<String>(),
-                "isDraft" to false,
-                "isSaved" to false,
-                "isImportant" to false,
-                "rewardAmount" to safeReward,
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
-            ).filterValues { it != null }
-            batch.set(taskRef, payload)
-
-            val nRef = db.collection("notifications").document()
-            batch.set(
-                nRef,
-                mapOf(
-                    "memberUid" to member.uid,
-                    "type" to "NEW_TASK",
-                    "title" to "New Task $code: ${title.trim().take(60)}".take(120),
-                    "body" to "Priority ${priority.name} · Reward ₹$safeReward".take(500),
-                    "refId" to taskRef.id,
-                    "read" to false,
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
+            val code = "WT${(1000 + abs((System.currentTimeMillis().toString() + member.uid + idx).hashCode()) % 8999)}"
+            taskRows.put(
+                JSONObject().apply {
+                    put("task_code", code)
+                    put("title", title.trim().take(160))
+                    put("instructions", instructions.trim().take(4000))
+                    put("assigned_by_uid", actorUid)
+                    put("assigned_by_name", adminActor.fullName.ifBlank { "yteem Team" }.take(80))
+                    put("assigned_to_uid", member.uid)
+                    put("assigned_to_code", member.memberCode)
+                    put("assigned_to_name", member.fullName.ifBlank { "Member" }.take(80))
+                    put("priority", priority.name)
+                    put("status", TaskStatus.PENDING.name)
+                    put("deadline_at", deadlineAt.toIsoString())
+                    if (!attachmentData.isNullOrBlank()) put("attachment_data", attachmentData)
+                    put("submission_proofs", JSONArray())
+                    put("is_draft", false)
+                    put("is_saved", false)
+                    put("is_important", false)
+                    put("reward_amount", safeReward)
+                }
+            )
+            notifRows.put(
+                JSONObject().apply {
+                    put("member_uid", member.uid)
+                    put("type", "NEW_TASK")
+                    put("title", "New Task $code: ${title.trim().take(60)}".take(120))
+                    put("body", "Priority ${priority.name} · Reward ₹$safeReward".take(500))
+                    put("read", false)
+                }
             )
         }
-        val logRef = db.collection("auditLogs").document()
-        batch.set(
-            logRef,
-            mapOf(
-                "actorUid" to actorUid,
-                "actorName" to adminActor.fullName,
-                "action" to "ASSIGN_TASK",
-                "targetType" to "TASK",
-                "targetId" to assignees.joinToString(",") { it.memberCode }.take(120),
-                "details" to "Assigned '${title.trim().take(60)}' to ${assignees.size} member(s)",
-                "createdAt" to FieldValue.serverTimestamp()
-            )
+        client.insertBatch("yteem_tasks", taskRows)
+        client.insertBatch("yteem_notifications", notifRows)
+        client.insert(
+            "yteem_audit_logs",
+            JSONObject().apply {
+                put("actor_uid", actorUid)
+                put("actor_name", adminActor.fullName.ifBlank { "Admin" })
+                put("action", "ASSIGN_TASK")
+                put("target_type", "TASK")
+                put("target_id", assignees.joinToString(",") { it.memberCode }.take(120))
+                put("details", "Assigned '${title.trim().take(60)}' to ${assignees.size} member(s)")
+            }
         )
-        batch.commit().await()
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        handleFirestoreError(e, OperationType.CREATE, "tasks")
+        handleFirestoreError(e, OperationType.CREATE, "yteem_tasks")
         Result.failure(e)
     }
 
@@ -459,132 +370,50 @@ class WorkRepository(
         remarks: String,
         rejectionReason: String = ""
     ): Result<Unit> = try {
-        val actorUid = requireUserId()
-        val memberWalletRef = db.collection("wallets").document(task.assignedToUid)
-        val walletSnap = memberWalletRef.get().await()
-        val currentWallet = walletSnap.toObject(Wallet::class.java)
-
-        val cleanRemarks = remarks.trim().take(1000)
-        val cleanRejectReason = rejectionReason.trim().ifBlank { cleanRemarks }.take(1000)
-
-        val batch = db.batch()
-        val newStatus = if (approve) TaskStatus.APPROVED.name else TaskStatus.REJECTED.name
-        val taskUpdates = mutableMapOf<String, Any>(
-            "status" to newStatus,
-            "adminRemarks" to cleanRemarks,
-            "updatedAt" to FieldValue.serverTimestamp()
-        )
-        if (!approve) {
-            taskUpdates["rejectionReason"] = cleanRejectReason
-        }
-        batch.update(db.collection("tasks").document(task.id), taskUpdates)
-
-        if (approve) {
-            batch.update(
-                db.collection("users").document(task.assignedToUid),
-                mapOf(
-                    "totalCompletedWork" to FieldValue.increment(1L),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-            if (task.rewardAmount > 0L && currentWallet != null) {
-                val prevBal = currentWallet.availableBalance
-                val newBal = prevBal + task.rewardAmount
-                batch.update(
-                    memberWalletRef,
-                    mapOf(
-                        "availableBalance" to newBal,
-                        "totalEarning" to (currentWallet.totalEarning + task.rewardAmount),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-                val txRef = db.collection("transactions").document()
-                batch.set(
-                    txRef,
-                    mapOf(
-                        "txCode" to "TX${(1000 + abs(txRef.id.hashCode()) % 8999)}",
-                        "memberUid" to task.assignedToUid,
-                        "memberCode" to task.assignedToCode,
-                        "amount" to task.rewardAmount,
-                        "direction" to TxDirection.CREDIT.name,
-                        "reasonCategory" to TxReasonCategory.WORK_REWARD.name,
-                        "reasonNote" to "Approved task ${task.taskCode}".take(300),
-                        "previousBalance" to prevBal,
-                        "newBalance" to newBal,
-                        "adminUid" to actorUid,
-                        "status" to TxStatus.COMPLETED.name,
-                        "createdAt" to FieldValue.serverTimestamp()
-                    )
-                )
+        client.requireUid()
+        client.rpc(
+            "yteem_admin_verify_task",
+            JSONObject().apply {
+                put("p_task_id", task.id)
+                put("p_approve", approve)
+                put("p_remarks", remarks.trim().take(1000))
+                put("p_rejection_reason", rejectionReason.trim().take(1000))
             }
-        }
-
-        val notifBody = if (approve) {
-            ("Approved! ${if (task.rewardAmount > 0) "Credited ₹${task.rewardAmount}" else cleanRemarks.ifBlank { "Great work!" }}").take(500)
-        } else {
-            cleanRejectReason.ifBlank { "Task requires revision. Check Admin remarks." }.take(500)
-        }
-
-        val nRef = db.collection("notifications").document()
-        batch.set(
-            nRef,
-            mapOf(
-                "memberUid" to task.assignedToUid,
-                "type" to if (approve) "WORK_APPROVED" else "WORK_REJECTED",
-                "title" to (if (approve) "Work Approved: ${task.taskCode}" else "Work Rejected: ${task.taskCode}").take(120),
-                "body" to notifBody,
-                "refId" to task.id,
-                "read" to false,
-                "createdAt" to FieldValue.serverTimestamp()
-            )
         )
-        val logRef = db.collection("auditLogs").document()
-        batch.set(
-            logRef,
-            mapOf(
-                "actorUid" to actorUid,
-                "actorName" to adminActor.fullName,
-                "action" to if (approve) "APPROVE_TASK" else "REJECT_TASK",
-                "targetType" to "TASK",
-                "targetId" to task.id,
-                "details" to "${task.taskCode} -> $newStatus",
-                "createdAt" to FieldValue.serverTimestamp()
-            )
-        )
-        batch.commit().await()
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        handleFirestoreError(e, OperationType.UPDATE, "tasks/${task.id}")
+        handleFirestoreError(e, OperationType.UPDATE, "rpc/yteem_admin_verify_task")
         Result.failure(e)
     }
 
     suspend fun adminCancelTask(adminActor: UserProfile, task: WorkTask): Result<Unit> = try {
-        val actorUid = requireUserId()
-        val batch = db.batch()
-        batch.update(
-            db.collection("tasks").document(task.id),
-            mapOf("status" to TaskStatus.CANCELLED.name, "updatedAt" to FieldValue.serverTimestamp())
+        val actorUid = client.requireUid()
+        client.update(
+            "yteem_tasks",
+            listOf("id" to "eq.${task.id}"),
+            JSONObject().apply {
+                put("status", TaskStatus.CANCELLED.name)
+                put("updated_at", AppTimestamp.now().toIsoString())
+            }
         )
-        batch.set(
-            db.collection("auditLogs").document(),
-            mapOf(
-                "actorUid" to actorUid,
-                "actorName" to adminActor.fullName,
-                "action" to "CANCEL_TASK",
-                "targetType" to "TASK",
-                "targetId" to task.id,
-                "details" to "Cancelled ${task.taskCode}",
-                "createdAt" to FieldValue.serverTimestamp()
-            )
+        client.insert(
+            "yteem_audit_logs",
+            JSONObject().apply {
+                put("actor_uid", actorUid)
+                put("actor_name", adminActor.fullName.ifBlank { "Admin" })
+                put("action", "CANCEL_TASK")
+                put("target_type", "TASK")
+                put("target_id", task.id)
+                put("details", "Cancelled ${task.taskCode}")
+            }
         )
-        batch.commit().await()
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        handleFirestoreError(e, OperationType.UPDATE, "tasks/${task.id}")
+        handleFirestoreError(e, OperationType.UPDATE, "yteem_tasks/${task.id}")
         Result.failure(e)
     }
 
@@ -597,94 +426,75 @@ class WorkRepository(
         targetValue: Long,
         achievedValue: Long,
         bonusAmount: Long,
-        deadlineAt: Timestamp,
+        deadlineAt: AppTimestamp,
         existingTargetId: String? = null
     ): Result<Unit> = try {
-        val actorUid = requireUserId()
+        val actorUid = client.requireUid()
         val cleanTitle = title.trim().take(120)
         require(cleanTitle.length >= 2) { "Target title must be at least 2 characters" }
         val safeTarget = targetValue.coerceIn(1L, 1_000_000L)
         val safeAchieved = achievedValue.coerceIn(0L, 1_000_000L)
         val safeBonus = bonusAmount.coerceIn(0L, 1_000_000L)
-        val status = when {
-            safeAchieved >= safeTarget -> TargetStatus.COMPLETED.name
-            else -> TargetStatus.ACTIVE.name
-        }
-        val batch = db.batch()
+        val status = if (safeAchieved >= safeTarget) TargetStatus.COMPLETED.name else TargetStatus.ACTIVE.name
+
         if (existingTargetId == null) {
-            val tRef = db.collection("targets").document()
-            batch.set(
-                tRef,
-                mapOf(
-                    "memberUid" to member.uid,
-                    "memberCode" to member.memberCode,
-                    "title" to cleanTitle,
-                    "periodType" to period.name,
-                    "scopeType" to scope.name,
-                    "targetValue" to safeTarget,
-                    "achievedValue" to safeAchieved,
-                    "bonusAmount" to safeBonus,
-                    "status" to status,
-                    "deadlineAt" to deadlineAt,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
+            client.insert(
+                "yteem_targets",
+                JSONObject().apply {
+                    put("member_uid", member.uid)
+                    put("member_code", member.memberCode)
+                    put("title", cleanTitle)
+                    put("period_type", period.name)
+                    put("scope_type", scope.name)
+                    put("target_value", safeTarget)
+                    put("achieved_value", safeAchieved)
+                    put("bonus_amount", safeBonus)
+                    put("status", status)
+                    put("deadline_at", deadlineAt.toIsoString())
+                }
             )
         } else {
-            batch.update(
-                db.collection("targets").document(existingTargetId),
-                mapOf(
-                    "title" to cleanTitle,
-                    "periodType" to period.name,
-                    "targetValue" to safeTarget,
-                    "achievedValue" to safeAchieved,
-                    "bonusAmount" to safeBonus,
-                    "status" to status,
-                    "deadlineAt" to deadlineAt,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
+            client.update(
+                "yteem_targets",
+                listOf("id" to "eq.$existingTargetId"),
+                JSONObject().apply {
+                    put("title", cleanTitle)
+                    put("period_type", period.name)
+                    put("target_value", safeTarget)
+                    put("achieved_value", safeAchieved)
+                    put("bonus_amount", safeBonus)
+                    put("status", status)
+                    put("deadline_at", deadlineAt.toIsoString())
+                    put("updated_at", AppTimestamp.now().toIsoString())
+                }
             )
         }
-        batch.set(
-            db.collection("notifications").document(),
-            mapOf(
-                "memberUid" to member.uid,
-                "type" to "TARGET_CHANGE",
-                "title" to "Target Updated: ${cleanTitle.take(60)}".take(120),
-                "body" to "Progress: $safeAchieved / $safeTarget (${period.name})".take(500),
-                "read" to false,
-                "createdAt" to FieldValue.serverTimestamp()
-            )
+        client.insert(
+            "yteem_notifications",
+            JSONObject().apply {
+                put("member_uid", member.uid)
+                put("type", "TARGET_CHANGE")
+                put("title", "Target Updated: ${cleanTitle.take(60)}".take(120))
+                put("body", "Progress: $safeAchieved / $safeTarget (${period.name})".take(500))
+                put("read", false)
+            }
         )
-        batch.set(
-            db.collection("auditLogs").document(),
-            mapOf(
-                "actorUid" to actorUid,
-                "actorName" to adminActor.fullName,
-                "action" to "SAVE_TARGET",
-                "targetType" to "TARGET",
-                "targetId" to (existingTargetId ?: member.uid),
-                "details" to "${member.memberCode}: $achievedValue/$targetValue",
-                "createdAt" to FieldValue.serverTimestamp()
-            )
+        client.insert(
+            "yteem_audit_logs",
+            JSONObject().apply {
+                put("actor_uid", actorUid)
+                put("actor_name", adminActor.fullName.ifBlank { "Admin" })
+                put("action", "SAVE_TARGET")
+                put("target_type", "TARGET")
+                put("target_id", existingTargetId ?: member.uid)
+                put("details", "${member.memberCode}: $achievedValue/$targetValue")
+            }
         )
-        batch.commit().await()
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        handleFirestoreError(e, OperationType.WRITE, "targets")
+        handleFirestoreError(e, OperationType.WRITE, "yteem_targets")
         Result.failure(e)
-    }
-
-    private fun logStreamError(error: Throwable, op: OperationType, path: String, expectedUid: String) {
-        val firestoreError = generateSequence(error) { it.cause }
-            .filterIsInstance<FirebaseFirestoreException>()
-            .firstOrNull()
-        if (firestoreError == null && error is CancellationException) return
-        val toLog = firestoreError ?: (error as? Exception) ?: return
-        if (auth.currentUser?.uid == expectedUid) {
-            handleFirestoreError(toLog, op, path)
-        }
     }
 }

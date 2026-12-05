@@ -101,7 +101,7 @@ import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.StatusWarning
 import com.example.ui.viewmodel.WalletViewModel
 import com.example.ui.viewmodel.WorkViewModel
-import com.google.firebase.Timestamp
+import com.example.data.model.AppTimestamp
 import kotlinx.coroutines.launch
 import java.util.Date
 
@@ -574,7 +574,7 @@ fun AdminWorkControlTab(
                 Button(
                     onClick = {
                         if (targetMem != null) {
-                            val dl = editing?.deadlineAt ?: Timestamp(Date(System.currentTimeMillis() + 7L * 86_400_000L))
+                            val dl = editing?.deadlineAt ?: AppTimestamp(Date(System.currentTimeMillis() + 7L * 86_400_000L))
                             workViewModel.adminSaveTarget(
                                 adminActor, targetMem, title, period, scopeType,
                                 targetVal.toLongOrNull() ?: 10L, achievedVal.toLongOrNull() ?: 0L,
@@ -788,7 +788,7 @@ fun AdminPaymentsCenterTab(
                             OutlinedButton(onClick = {
                                 scope.launch {
                                     val lines = listOf(
-                                        "Generated: ${formatTimestamp(Timestamp.now(), "dd MMM yyyy, hh:mm a")}",
+                                        "Generated: ${formatTimestamp(AppTimestamp.now(), "dd MMM yyyy, hh:mm a")}",
                                         "Total Requests: ${filteredWd.size}",
                                         "----------------------------------------------------"
                                     ) + filteredWd.map {
@@ -1006,7 +1006,11 @@ fun AdminAssignTaskDialog(
     val imgPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             scope.launch {
-                ImageCompressionHelper.compressUriToDataUri(context, uri, 640, 62).onSuccess { refImage = it }
+                ImageCompressionHelper.uploadOrCompressImage(
+                    context = context,
+                    uri = uri,
+                    folder = "tasks"
+                ).onSuccess { refImage = it }
             }
         }
     }
@@ -1066,7 +1070,7 @@ fun AdminAssignTaskDialog(
                 onClick = {
                     val assignees = members.filter { selectedUids.contains(it.uid) }
                     val days = (deadlineDays.toLongOrNull() ?: 2L).coerceAtLeast(1L)
-                    val dl = Timestamp(Date(System.currentTimeMillis() + days * 86_400_000L))
+                    val dl = AppTimestamp(Date(System.currentTimeMillis() + days * 86_400_000L))
                     workViewModel.adminAssignTasks(
                         adminActor, assignees, title, instructions, priority, dl,
                         rewardStr.toLongOrNull() ?: 0L, refImage
@@ -1235,7 +1239,12 @@ fun AdminProcessWithdrawalDialog(
     val proofPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             scope.launch {
-                ImageCompressionHelper.compressUriToDataUri(context, uri, 640, 62).onSuccess { proofImg = it }
+                ImageCompressionHelper.uploadOrCompressImage(
+                    context = context,
+                    uri = uri,
+                    folder = "payouts",
+                    ownerUid = withdrawal.memberUid
+                ).onSuccess { proofImg = it }
             }
         }
     }

@@ -346,6 +346,7 @@ fun HomeScreen(
                             PostCard(
                                 post = post,
                                 currentProfile = profile,
+                                isAdminSession = isAdminSession,
                                 isLiked = isLiked,
                                 isSaved = savedIds.contains(post.id),
                                 onLikeClick = { feedViewModel.toggleLike(post, profile, isLiked) },
@@ -425,6 +426,7 @@ fun HomeScreen(
         PostCommentsSheet(
             post = activeCommentPost,
             currentProfile = profile,
+            isAdminSession = isAdminSession,
             comments = comments,
             onAddComment = { text, parentId, replyTo ->
                 feedViewModel.addComment(activeCommentPost, profile, text, parentId, replyTo)
@@ -485,6 +487,7 @@ fun HomeScreen(
 private fun PostCard(
     post: SocialPost,
     currentProfile: UserProfile,
+    isAdminSession: Boolean,
     isLiked: Boolean,
     isSaved: Boolean,
     onLikeClick: () -> Unit,
@@ -538,7 +541,7 @@ private fun PostCard(
                             onClick = { menuExpanded = false; onEditClick() }
                         )
                     }
-                    if (currentProfile.isAdminUser) {
+                    if (isAdminSession) {
                         DropdownMenuItem(
                             text = { Text(if (post.pinned) "Unpin Post" else "Pin Post") },
                             leadingIcon = { Icon(Icons.Filled.PushPin, null) },
@@ -562,7 +565,7 @@ private fun PostCard(
                             onClick = { menuExpanded = false; onReportClick() }
                         )
                     }
-                    if (isAuthor || currentProfile.isAdminUser) {
+                    if (isAuthor || isAdminSession) {
                         DropdownMenuItem(
                             text = { Text("Delete Post", color = MaterialTheme.colorScheme.error) },
                             leadingIcon = { Icon(Icons.Filled.Delete, null, tint = MaterialTheme.colorScheme.error) },
@@ -680,8 +683,12 @@ private fun PostComposerSheet(
             scope.launch {
                 val compressed = mutableListOf<String>()
                 for (uri in uris.take(4 - images.size)) {
-                    ImageCompressionHelper.compressUriToDataUri(context, uri, maxDimension = 720, quality = 65)
-                        .onSuccess { compressed.add(it) }
+                    ImageCompressionHelper.uploadOrCompressImage(
+                        context = context,
+                        uri = uri,
+                        folder = "posts",
+                        ownerUid = profile.uid
+                    ).onSuccess { compressed.add(it) }
                 }
                 images = (images + compressed).take(4)
                 compressing = false
@@ -806,6 +813,7 @@ private fun PostComposerSheet(
 private fun PostCommentsSheet(
     post: SocialPost,
     currentProfile: UserProfile,
+    isAdminSession: Boolean,
     comments: List<PostComment>,
     onAddComment: (text: String, parentId: String?, replyToName: String?) -> Unit,
     onEditComment: (commentId: String, newText: String) -> Unit,
@@ -872,7 +880,7 @@ private fun PostCommentsSheet(
                                             inputText = comment.text
                                         }) { Text("Edit") }
                                     }
-                                    if (isMine || currentProfile.isAdminUser) {
+                                    if (isMine || isAdminSession) {
                                         TextButton(onClick = { onDeleteComment(comment.id) }) {
                                             Text("Delete", color = MaterialTheme.colorScheme.error)
                                         }

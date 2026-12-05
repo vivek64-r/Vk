@@ -1,6 +1,6 @@
 package com.example.ui.viewmodel
 
-import com.google.firebase.firestore.FirebaseFirestoreException
+import com.example.data.repository.SupabaseException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -15,10 +15,10 @@ sealed interface UiState<out T> {
 fun <T> Flow<T>.asUiState(fallbackMessage: String): Flow<UiState<T>> =
     this.map<T, UiState<T>> { UiState.Success(it) }
         .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
+            val supabaseError = generateSequence(error) { it.cause }
+                .filterIsInstance<SupabaseException>()
                 .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            val rootError = firestoreError ?: error
+            if (supabaseError == null && error is CancellationException) throw error
+            val rootError = supabaseError ?: error
             emit(UiState.Error(rootError.localizedMessage ?: rootError.message ?: fallbackMessage))
         }

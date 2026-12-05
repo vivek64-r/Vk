@@ -1,11 +1,77 @@
 package com.example.data.model
 
 import androidx.annotation.Keep
-import com.google.firebase.Timestamp
-import com.google.firebase.firestore.DocumentId
-import com.google.firebase.firestore.IgnoreExtraProperties
-import com.google.firebase.firestore.PropertyName
-import com.google.firebase.firestore.ServerTimestamp
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+
+/**
+ * Lightweight UTC timestamp compatible with Supabase Postgres ISO-8601 timestamptz values
+ * across Android API 24+.
+ */
+@Keep
+data class AppTimestamp(
+    val seconds: Long,
+    val nanoseconds: Int = 0
+) : Comparable<AppTimestamp> {
+    constructor(date: Date) : this(
+        seconds = date.time / 1000L,
+        nanoseconds = (((date.time % 1000L) + 1000L) % 1000L).toInt() * 1_000_000
+    )
+
+    fun toDate(): Date = Date(seconds * 1000L + (nanoseconds / 1_000_000L))
+
+    fun toIsoString(): String {
+        val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        return sdf.format(toDate())
+    }
+
+    override fun compareTo(other: AppTimestamp): Int {
+        val secCmp = seconds.compareTo(other.seconds)
+        return if (secCmp != 0) secCmp else nanoseconds.compareTo(other.nanoseconds)
+    }
+
+    companion object {
+        private val FRACTIONAL_REGEX = Regex("\\.(\\d+)")
+        private val OFFSET_COLON_REGEX = Regex("([+-]\\d{2}):(\\d{2})$")
+
+        fun now(): AppTimestamp = AppTimestamp(Date())
+
+        fun parseIso(raw: String?): AppTimestamp? {
+            if (raw.isNullOrBlank() || raw.equals("null", ignoreCase = true)) return null
+            val trimmed = raw.trim()
+            // Normalize microseconds (e.g. .123456) -> milliseconds (.123) and +00:00 -> +0000
+            var normalized = FRACTIONAL_REGEX.replace(trimmed) { match ->
+                val digits = match.groupValues[1]
+                "." + digits.take(3).padEnd(3, '0')
+            }
+            normalized = normalized.replace(" ", "T")
+            normalized = when {
+                normalized.endsWith("Z", ignoreCase = true) -> normalized.dropLast(1) + "+0000"
+                OFFSET_COLON_REGEX.containsMatchIn(normalized) -> OFFSET_COLON_REGEX.replace(normalized, "$1$2")
+                Regex("[+-]\\d{2}$").containsMatchIn(normalized) -> normalized + "00"
+                else -> normalized + "+0000"
+            }
+
+            val patterns = listOf(
+                "yyyy-MM-dd'T'HH:mm:ss.SSSZ",
+                "yyyy-MM-dd'T'HH:mm:ssZ"
+            )
+            for (pattern in patterns) {
+                val parsed = runCatching {
+                    SimpleDateFormat(pattern, Locale.US).apply {
+                        timeZone = TimeZone.getTimeZone("UTC")
+                    }.parse(normalized)
+                }.getOrNull()
+                if (parsed != null) return AppTimestamp(parsed)
+            }
+            return null
+        }
+    }
+}
 
 inline fun <reified T : Enum<T>> enumValueOrDefault(raw: String?, default: T): T {
     if (raw.isNullOrBlank()) return default
@@ -29,9 +95,8 @@ enum class TicketStatus { OPEN, PENDING, RESOLVED }
 enum class ReportStatus { OPEN, REVIEWED, DISMISSED }
 
 @Keep
-@IgnoreExtraProperties
 data class AppSettings(
-    @DocumentId val id: String = "",
+    val id: String = "global",
     val appName: String = "yteem",
     val announcement: String = "",
     val maintenanceMode: Boolean = false,
@@ -42,13 +107,12 @@ data class AppSettings(
     val supportReplyTargetHours: Long = 2L,
     val termsSummary: String = "All community posts, tasks, creator records, and payouts follow yteem moderation and verification rules.",
     val privacySummary: String = "Your private profile, login credentials, direct support messages, wallet balance, and work history are strictly isolated.",
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val updatedAt: AppTimestamp? = null
 )
 
 @Keep
-@IgnoreExtraProperties
 data class UserProfile(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val uid: String = "",
     val memberCode: String = "YT0001",
     val fullName: String = "",
@@ -67,8 +131,8 @@ data class UserProfile(
     val notifyPosts: Boolean = true,
     val notifyWork: Boolean = true,
     val notifyWallet: Boolean = true,
-    @ServerTimestamp val joinedAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val joinedAt: AppTimestamp? = null,
+    val updatedAt: AppTimestamp? = null
 ) {
     val roleEnum: MemberRole get() = enumValueOrDefault(role, MemberRole.MEMBER)
     val statusEnum: MemberStatus get() = enumValueOrDefault(status, MemberStatus.ACTIVE)
@@ -76,39 +140,17 @@ data class UserProfile(
 }
 
 @Keep
-@IgnoreExtraProperties
 data class AdminUserNote(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val userId: String = "",
     val note: String = "",
     val updatedByUid: String = "",
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val updatedAt: AppTimestamp? = null
 )
 
 @Keep
-@IgnoreExtraProperties
-data class PrivateCredential(
-    @DocumentId val id: String = "",
-    val userId: String = "",
-    val phoneNumber: String = "",
-    val passwordHash: String = "",
-    @ServerTimestamp val updatedAt: Timestamp? = null
-)
-
-@Keep
-@IgnoreExtraProperties
-data class AdminCredential(
-    @DocumentId val id: String = "",
-    val userId: String = "",
-    val adminIdentifier: String = "",
-    val passwordHash: String = "",
-    @ServerTimestamp val updatedAt: Timestamp? = null
-)
-
-@Keep
-@IgnoreExtraProperties
 data class SocialPost(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val authorUid: String = "",
     val authorName: String = "",
     val authorMemberCode: String = "",
@@ -119,23 +161,21 @@ data class SocialPost(
     val likeCount: Long = 0L,
     val commentCount: Long = 0L,
     val reportCount: Long = 0L,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val createdAt: AppTimestamp? = null,
+    val updatedAt: AppTimestamp? = null
 )
 
 @Keep
-@IgnoreExtraProperties
 data class PostLike(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val userId: String = "",
     val memberName: String = "",
-    @ServerTimestamp val createdAt: Timestamp? = null
+    val createdAt: AppTimestamp? = null
 )
 
 @Keep
-@IgnoreExtraProperties
 data class PostComment(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val postId: String = "",
     val authorUid: String = "",
     val authorName: String = "",
@@ -143,22 +183,20 @@ data class PostComment(
     val text: String = "",
     val parentCommentId: String? = null,
     val replyToName: String? = null,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val createdAt: AppTimestamp? = null,
+    val updatedAt: AppTimestamp? = null
 )
 
 @Keep
-@IgnoreExtraProperties
 data class SavedPost(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val postId: String = "",
-    @ServerTimestamp val savedAt: Timestamp? = null
+    val savedAt: AppTimestamp? = null
 )
 
 @Keep
-@IgnoreExtraProperties
 data class PostReport(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val postId: String = "",
     val postAuthorUid: String = "",
     val postSnippet: String? = null,
@@ -166,14 +204,13 @@ data class PostReport(
     val reporterName: String = "",
     val reason: String = "",
     val status: String = ReportStatus.OPEN.name,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val createdAt: AppTimestamp? = null,
+    val updatedAt: AppTimestamp? = null
 )
 
 @Keep
-@IgnoreExtraProperties
 data class Conversation(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val memberUid: String = "",
     val memberCode: String = "",
     val memberName: String = "",
@@ -183,13 +220,12 @@ data class Conversation(
     val unreadByAdmin: Long = 0L,
     val unreadByMember: Long = 0L,
     val pinned: Boolean = false,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val updatedAt: AppTimestamp? = null
 )
 
 @Keep
-@IgnoreExtraProperties
 data class DirectMessage(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val memberUid: String = "",
     val senderUid: String = "",
     val senderName: String = "",
@@ -202,14 +238,13 @@ data class DirectMessage(
     val replyToSnippet: String? = null,
     val seen: Boolean = false,
     val pinned: Boolean = false,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val createdAt: AppTimestamp? = null,
+    val updatedAt: AppTimestamp? = null
 )
 
 @Keep
-@IgnoreExtraProperties
 data class WorkTask(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val taskCode: String = "WT0001",
     val title: String = "",
     val instructions: String = "",
@@ -220,40 +255,38 @@ data class WorkTask(
     val assignedToName: String = "",
     val priority: String = TaskPriority.MEDIUM.name,
     val status: String = TaskStatus.PENDING.name,
-    val deadlineAt: Timestamp? = null,
+    val deadlineAt: AppTimestamp? = null,
     val attachmentData: String? = null,
     val submissionText: String? = null,
     val submissionProofs: List<String> = emptyList(),
-    val submittedAt: Timestamp? = null,
+    val submittedAt: AppTimestamp? = null,
     val adminRemarks: String? = null,
     val rejectionReason: String? = null,
-    @get:PropertyName("isDraft") @PropertyName("isDraft") val isDraft: Boolean = false,
-    @get:PropertyName("isSaved") @PropertyName("isSaved") val isSaved: Boolean = false,
-    @get:PropertyName("isImportant") @PropertyName("isImportant") val isImportant: Boolean = false,
+    val isDraft: Boolean = false,
+    val isSaved: Boolean = false,
+    val isImportant: Boolean = false,
     val rewardAmount: Long = 0L,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val createdAt: AppTimestamp? = null,
+    val updatedAt: AppTimestamp? = null
 ) {
     val priorityEnum: TaskPriority get() = enumValueOrDefault(priority, TaskPriority.MEDIUM)
     val statusEnum: TaskStatus get() = enumValueOrDefault(status, TaskStatus.PENDING)
 }
 
 @Keep
-@IgnoreExtraProperties
 data class TaskComment(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val taskId: String = "",
     val assignedToUid: String = "",
     val authorUid: String = "",
     val authorName: String = "",
     val text: String = "",
-    @ServerTimestamp val createdAt: Timestamp? = null
+    val createdAt: AppTimestamp? = null
 )
 
 @Keep
-@IgnoreExtraProperties
 data class CreatorRecord(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val creatorCode: String = "CR0001",
     val creatorName: String = "",
     val channelName: String = "",
@@ -265,16 +298,15 @@ data class CreatorRecord(
     val notes: String = "",
     val proofImage: String? = null,
     val verifiedByAdmin: Boolean = false,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val createdAt: AppTimestamp? = null,
+    val updatedAt: AppTimestamp? = null
 ) {
     val statusEnum: CreatorContactStatus get() = enumValueOrDefault(contactStatus, CreatorContactStatus.PENDING)
 }
 
 @Keep
-@IgnoreExtraProperties
 data class WorkTarget(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val memberUid: String = "",
     val memberCode: String = "",
     val title: String = "",
@@ -284,9 +316,9 @@ data class WorkTarget(
     val achievedValue: Long = 0L,
     val bonusAmount: Long = 0L,
     val status: String = TargetStatus.ACTIVE.name,
-    val deadlineAt: Timestamp? = null,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val deadlineAt: AppTimestamp? = null,
+    val createdAt: AppTimestamp? = null,
+    val updatedAt: AppTimestamp? = null
 ) {
     val periodEnum: TargetPeriod get() = enumValueOrDefault(periodType, TargetPeriod.DAILY)
     val statusEnum: TargetStatus get() = enumValueOrDefault(status, TargetStatus.ACTIVE)
@@ -294,21 +326,19 @@ data class WorkTarget(
 }
 
 @Keep
-@IgnoreExtraProperties
 data class PersonalNote(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val userId: String = "",
     val title: String = "",
     val content: String = "",
     val checklistDone: Boolean = false,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val createdAt: AppTimestamp? = null,
+    val updatedAt: AppTimestamp? = null
 )
 
 @Keep
-@IgnoreExtraProperties
 data class Wallet(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val memberUid: String = "",
     val memberCode: String = "",
     val availableBalance: Long = 0L,
@@ -319,13 +349,12 @@ data class Wallet(
     val referralCommission: Long = 0L,
     val storyEarning: Long = 0L,
     val penaltyDeduction: Long = 0L,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val updatedAt: AppTimestamp? = null
 )
 
 @Keep
-@IgnoreExtraProperties
 data class WalletTransaction(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val txCode: String = "TX0001",
     val memberUid: String = "",
     val memberCode: String = "",
@@ -337,16 +366,15 @@ data class WalletTransaction(
     val newBalance: Long = 0L,
     val adminUid: String = "",
     val status: String = TxStatus.COMPLETED.name,
-    @ServerTimestamp val createdAt: Timestamp? = null
+    val createdAt: AppTimestamp? = null
 ) {
     val directionEnum: TxDirection get() = enumValueOrDefault(direction, TxDirection.CREDIT)
     val categoryEnum: TxReasonCategory get() = enumValueOrDefault(reasonCategory, TxReasonCategory.OTHER)
 }
 
 @Keep
-@IgnoreExtraProperties
 data class WithdrawalRequest(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val requestCode: String = "WD0001",
     val memberUid: String = "",
     val memberCode: String = "",
@@ -357,30 +385,28 @@ data class WithdrawalRequest(
     val paymentProofImage: String? = null,
     val paymentRefId: String? = null,
     val adminRemarks: String? = null,
-    val paidAt: Timestamp? = null,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val paidAt: AppTimestamp? = null,
+    val createdAt: AppTimestamp? = null,
+    val updatedAt: AppTimestamp? = null
 ) {
     val statusEnum: WithdrawalStatus get() = enumValueOrDefault(status, WithdrawalStatus.PENDING)
 }
 
 @Keep
-@IgnoreExtraProperties
 data class AppNotification(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val memberUid: String = "",
     val type: String = "ANNOUNCEMENT",
     val title: String = "",
     val body: String = "",
     val refId: String? = null,
     val read: Boolean = false,
-    @ServerTimestamp val createdAt: Timestamp? = null
+    val createdAt: AppTimestamp? = null
 )
 
 @Keep
-@IgnoreExtraProperties
 data class SupportTicket(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val ticketCode: String = "SUP001",
     val memberUid: String = "",
     val memberCode: String = "",
@@ -391,32 +417,30 @@ data class SupportTicket(
     val status: String = TicketStatus.OPEN.name,
     val adminReply: String? = null,
     val feedbackRating: Long = 0L,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val createdAt: AppTimestamp? = null,
+    val updatedAt: AppTimestamp? = null
 ) {
     val statusEnum: TicketStatus get() = enumValueOrDefault(status, TicketStatus.OPEN)
 }
 
 @Keep
-@IgnoreExtraProperties
 data class Announcement(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val title: String = "",
     val message: String = "",
     val priority: String = "NORMAL",
     val adminUid: String = "",
-    @ServerTimestamp val createdAt: Timestamp? = null
+    val createdAt: AppTimestamp? = null
 )
 
 @Keep
-@IgnoreExtraProperties
 data class AuditLog(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val actorUid: String = "",
     val actorName: String = "",
     val action: String = "",
     val targetType: String = "",
     val targetId: String = "",
     val details: String = "",
-    @ServerTimestamp val createdAt: Timestamp? = null
+    val createdAt: AppTimestamp? = null
 )

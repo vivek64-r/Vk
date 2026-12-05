@@ -15,7 +15,7 @@ import com.example.data.model.WorkTarget
 import com.example.data.model.WorkTask
 import com.example.data.repository.WorkRepository
 import com.example.data.repository.extractFirestoreMessage
-import com.google.firebase.Timestamp
+import com.example.data.model.AppTimestamp
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -106,7 +106,7 @@ class WorkViewModel(
         viewModelScope.launch {
             workRepo.saveOrSubmitTask(taskId, submissionText, proofs, asDraft)
                 .onSuccess {
-                    _events.tryEmit(if (asDraft) "Draft saved" else "Work submitted for Admin verification")
+                    _events.tryEmit(if (asDraft) "Draft saved" else "Work submitted for verification")
                     onDone()
                 }
                 .onFailure { _events.tryEmit(extractFirestoreMessage(it, "Submission failed")) }
@@ -185,7 +185,7 @@ class WorkViewModel(
         title: String,
         instructions: String,
         priority: TaskPriority,
-        deadlineAt: Timestamp,
+        deadlineAt: AppTimestamp,
         rewardAmount: Long,
         attachmentData: String?,
         onDone: () -> Unit
@@ -243,7 +243,7 @@ class WorkViewModel(
         targetValue: Long,
         achievedValue: Long,
         bonusAmount: Long,
-        deadlineAt: Timestamp,
+        deadlineAt: AppTimestamp,
         existingTargetId: String? = null,
         onDone: () -> Unit = {}
     ) {

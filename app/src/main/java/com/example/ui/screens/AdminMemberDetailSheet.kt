@@ -176,7 +176,7 @@ fun AdminMemberDetailSheet(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = member.email,
+                        text = "${member.role} · Joined ${formatTimestamp(member.joinedAt, "dd MMM yyyy")}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,

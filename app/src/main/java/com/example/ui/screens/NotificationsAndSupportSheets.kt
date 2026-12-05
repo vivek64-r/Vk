@@ -165,7 +165,12 @@ fun SupportCenterSheet(
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             scope.launch {
-                ImageCompressionHelper.compressUriToDataUri(context, uri).onSuccess {
+                ImageCompressionHelper.uploadOrCompressImage(
+                    context = context,
+                    uri = uri,
+                    folder = "support",
+                    ownerUid = profile.uid
+                ).onSuccess {
                     screenshotData = it
                 }
             }
@@ -266,16 +271,17 @@ fun SupportCenterSheet(
                     }
                 }
 
+                val myTickets = tickets.filter { it.memberUid == profile.uid }
                 item {
-                    Text("Your Ticket History (${tickets.size})", style = MaterialTheme.typography.titleMedium)
+                    Text("Your Ticket History (${myTickets.size})", style = MaterialTheme.typography.titleMedium)
                 }
 
-                if (tickets.isEmpty()) {
+                if (myTickets.isEmpty()) {
                     item {
-                        EmptyStateView("No support tickets yet", "Need help from Admin? Create a ticket above.")
+                        EmptyStateView("No support tickets yet", "Need help from Support? Create a ticket above.")
                     }
                 } else {
-                    items(tickets.filter { it.memberUid == profile.uid }, key = { it.id }) { ticket ->
+                    items(myTickets, key = { it.id }) { ticket ->
                         val tone = when (ticket.statusEnum) {
                             TicketStatus.OPEN -> BadgeTone.WARNING
                             TicketStatus.PENDING -> BadgeTone.INFO
@@ -299,7 +305,7 @@ fun SupportCenterSheet(
                                     shape = RoundedCornerShape(8.dp)
                                 ) {
                                     Column(modifier = Modifier.fillMaxWidth().padding(10.dp)) {
-                                        Text("Admin Reply:", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                                        Text("Support Reply:", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                                         Text(ticket.adminReply, style = MaterialTheme.typography.bodySmall)
                                     }
                                 }

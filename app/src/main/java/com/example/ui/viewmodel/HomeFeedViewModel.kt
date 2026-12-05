@@ -158,7 +158,7 @@ class HomeFeedViewModel(
     fun reportPost(post: SocialPost, reporter: UserProfile, reason: String) {
         viewModelScope.launch {
             feedRepo.reportPost(post, reporter, reason)
-                .onSuccess { _events.tryEmit("Post reported for admin review") }
+                .onSuccess { _events.tryEmit("Post reported for moderation review") }
                 .onFailure { _events.tryEmit(extractFirestoreMessage(it, "Report failed")) }
         }
     }

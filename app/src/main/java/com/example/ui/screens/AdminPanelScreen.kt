@@ -36,6 +36,8 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Groups
@@ -45,6 +47,8 @@ import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TaskAlt
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -74,6 +78,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -93,6 +99,7 @@ import com.example.data.model.WithdrawalRequest
 import com.example.data.model.WithdrawalStatus
 import com.example.data.model.WorkTarget
 import com.example.data.model.WorkTask
+import com.example.data.repository.SupabaseStorageHelper
 import com.example.ui.components.BadgeTone
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.FullScreenImageDialog
@@ -637,7 +644,7 @@ private fun AdminMembersTab(
         OutlinedTextField(
             value = search,
             onValueChange = { search = it },
-            label = { Text("Search by Name, YT Code, Phone, or Email") },
+            label = { Text("Search by Name, YT Code, Username, or Phone") },
             leadingIcon = { Icon(Icons.Filled.Search, null) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth().testTag("admin_member_search")
@@ -976,12 +983,54 @@ private fun AdminSettingsAndAuditTab(
 
     var newAdminId by remember(currentAdminIdentifier) { mutableStateOf(currentAdminIdentifier) }
     var newAdminPass by remember { mutableStateOf("") }
+    var showAdminPass by remember { mutableStateOf(false) }
     var credError by remember { mutableStateOf<String?>(null) }
+
+    val supabaseConnected = remember { SupabaseStorageHelper.isConfigured() }
+    val supabaseBucket = remember { SupabaseStorageHelper.resolvedBucket() }
 
     LazyColumn(
         contentPadding = PaddingValues(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item {
+            SectionCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(
+                            imageVector = if (supabaseConnected) Icons.Filled.CloudDone else Icons.Filled.CloudQueue,
+                            contentDescription = null,
+                            tint = if (supabaseConnected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "Supabase Cloud Backend",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    StatusPill(
+                        label = if (supabaseConnected) "Full Supabase Active" else "Setup Needed",
+                        tone = if (supabaseConnected) BadgeTone.SUCCESS else BadgeTone.WARNING
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = if (supabaseConnected) {
+                        "Full Supabase Cloud is active: Zero-Gmail Auth, Postgres Database with RLS, and HD Media Storage (bucket: $supabaseBucket)."
+                    } else {
+                        "Add SUPABASE_URL and SUPABASE_ANON_KEY in AI Studio Secrets and run supabase_setup.sql in Supabase SQL Editor."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
         item {
             SectionCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1004,7 +1053,7 @@ private fun AdminSettingsAndAuditTab(
                     },
                     label = { Text("Admin Username or Mobile Number") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().testTag("admin_settings_identifier_input")
                 )
                 Spacer(Modifier.height(6.dp))
                 OutlinedTextField(
@@ -1012,7 +1061,16 @@ private fun AdminSettingsAndAuditTab(
                     onValueChange = { newAdminPass = it; credError = null },
                     label = { Text("New Admin Password (min 6 chars)") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    visualTransformation = if (showAdminPass) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showAdminPass = !showAdminPass }) {
+                            Icon(
+                                imageVector = if (showAdminPass) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                contentDescription = if (showAdminPass) "Hide password" else "Show password"
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("admin_settings_password_input")
                 )
                 if (!credError.isNullOrBlank()) {
                     Spacer(Modifier.height(4.dp))

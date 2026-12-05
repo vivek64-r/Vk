@@ -80,18 +80,18 @@ import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.StatusSuccessBg
 import com.example.ui.theme.StatusWarning
 import com.example.ui.theme.StatusWarningBg
-import com.google.firebase.Timestamp
+import com.example.data.model.AppTimestamp
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-fun formatTimestamp(ts: Timestamp?, pattern: String = "dd MMM, hh:mm a"): String {
+fun formatTimestamp(ts: AppTimestamp?, pattern: String = "dd MMM, hh:mm a"): String {
     val date = ts?.toDate() ?: return "Just now"
     return SimpleDateFormat(pattern, Locale.getDefault()).format(date)
 }
 
-fun formatRelativeTime(ts: Timestamp?): String {
+fun formatRelativeTime(ts: AppTimestamp?): String {
     val date = ts?.toDate() ?: return "Just now"
     val diffMs = (System.currentTimeMillis() - date.time).coerceAtLeast(0L)
     val mins = TimeUnit.MILLISECONDS.toMinutes(diffMs)
@@ -106,7 +106,7 @@ fun formatRelativeTime(ts: Timestamp?): String {
     }
 }
 
-fun formatDeadlineCountdown(deadline: Timestamp?): Pair<String, Boolean> {
+fun formatDeadlineCountdown(deadline: AppTimestamp?): Pair<String, Boolean> {
     val date = deadline?.toDate() ?: return "No deadline" to false
     val diffMs = date.time - System.currentTimeMillis()
     if (diffMs <= 0L) {

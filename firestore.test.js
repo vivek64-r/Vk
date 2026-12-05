@@ -19,15 +19,22 @@ const emulatorPort = parseInt(emulatorPortStr, 10);
 
 function adminContext() {
   return testEnv.authenticatedContext(ADMIN_UID, {
-    email: "kumarviky078@gmail.com",
+    email: "kharchukumar570@gmail.com",
     email_verified: true,
   });
 }
 
 function spoofedAdminContext() {
   return testEnv.authenticatedContext("spoof_uid", {
-    email: "kumarviky078@gmail.com",
+    email: "kharchukumar570@gmail.com",
     email_verified: false,
+  });
+}
+
+function oldRemovedAdminContext() {
+  return testEnv.authenticatedContext("old_admin_uid", {
+    email: "kumarviky078@gmail.com",
+    email_verified: true,
   });
 }
 
@@ -96,7 +103,7 @@ test("Unauthenticated users cannot read or write any collection", async () => {
   await assertFails(db.collection("tasks").where("assignedToUid", "==", ALICE_UID).get());
 });
 
-test("Email spoofing attack with email_verified=false cannot gain admin access", async () => {
+test("Email spoofing attack with email_verified=false and removed old owner email cannot gain admin access", async () => {
   await seedActiveMember(ALICE_UID, "YT0002", "Alice");
   const spoofDb = spoofedAdminContext().firestore();
   await assertFails(spoofDb.collection("users").get());
@@ -105,6 +112,25 @@ test("Email spoofing attack with email_verified=false cannot gain admin access",
       userId: ALICE_UID,
       note: "Spoofed note",
       updatedByUid: "spoof_uid",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Previous owner email kumarviky078@gmail.com no longer has bootstrapped owner access
+  const oldAdminDb = oldRemovedAdminContext().firestore();
+  await assertFails(oldAdminDb.collection("users").get());
+  await assertFails(
+    oldAdminDb.collection("admins").doc("old_admin_uid").set({
+      uid: "old_admin_uid",
+      email: "kumarviky078@gmail.com",
+      createdAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    oldAdminDb.collection("users").doc("old_admin_uid").collection("privateSecurity").doc("adminCredentials").set({
+      userId: "old_admin_uid",
+      adminIdentifier: "vivek",
+      passwordHash: "0JybL3cPf1iC7wiriFcpig==:cTp7bQ80W+Xji/BZXvkAwvDTb8Ma9qE9aENAvlrtnuE=",
       updatedAt: new Date(Date.now() - 1000),
     })
   );
@@ -565,12 +591,12 @@ test("Separate Admin portal credentials: only Admin can set adminCredentials and
     })
   );
 
-  // Admin can set their separate Admin username/mobile + password hash
+  // Owner Admin (kharchukumar570@gmail.com) can seed and update their separate Admin username + salted hash
   await assertSucceeds(
     admDb.collection("users").doc(ADMIN_UID).collection("privateSecurity").doc("adminCredentials").set({
       userId: ADMIN_UID,
-      adminIdentifier: "boss01",
-      passwordHash: "salt1234567890:hashedvalue1234567890",
+      adminIdentifier: "vivek",
+      passwordHash: "0JybL3cPf1iC7wiriFcpig==:cTp7bQ80W+Xji/BZXvkAwvDTb8Ma9qE9aENAvlrtnuE=",
       updatedAt: now,
     })
   );

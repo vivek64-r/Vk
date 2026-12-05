@@ -128,7 +128,12 @@ fun TaskDetailAndSubmissionSheet(
             scope.launch {
                 val list = mutableListOf<String>()
                 for (uri in uris.take(5 - proofs.size)) {
-                    ImageCompressionHelper.compressUriToDataUri(context, uri, 720, 62).onSuccess { list.add(it) }
+                    ImageCompressionHelper.uploadOrCompressImage(
+                        context = context,
+                        uri = uri,
+                        folder = "tasks",
+                        ownerUid = profile.uid
+                    ).onSuccess { list.add(it) }
                 }
                 proofs = (proofs + list).take(5)
             }
@@ -192,7 +197,7 @@ fun TaskDetailAndSubmissionSheet(
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
-                        Text("Admin Review & Remarks", style = MaterialTheme.typography.titleSmall)
+                        Text("Review & Remarks", style = MaterialTheme.typography.titleSmall)
                         if (!task.rejectionReason.isNullOrBlank()) {
                             Text("Reason: ${task.rejectionReason}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                         }
@@ -427,7 +432,7 @@ fun CreatorsRegisterPane(
                             }
                             if (creator.verifiedByAdmin) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Filled.Verified, contentDescription = "Admin Verified", tint = StatusSuccess, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Filled.Verified, contentDescription = "Verified", tint = StatusSuccess, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(3.dp))
                                     Text("Verified", style = MaterialTheme.typography.labelSmall, color = StatusSuccess)
                                 }
@@ -469,7 +474,12 @@ fun CreatorsRegisterPane(
         val imgPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
             if (uri != null) {
                 scope.launch {
-                    ImageCompressionHelper.compressUriToDataUri(context, uri).onSuccess { proof = it }
+                    ImageCompressionHelper.uploadOrCompressImage(
+                        context = context,
+                        uri = uri,
+                        folder = "creators",
+                        ownerUid = profile.uid
+                    ).onSuccess { proof = it }
                 }
             }
         }
@@ -521,7 +531,12 @@ fun CreatorsRegisterPane(
         val imgPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
             if (uri != null) {
                 scope.launch {
-                    ImageCompressionHelper.compressUriToDataUri(context, uri).onSuccess { proof = it }
+                    ImageCompressionHelper.uploadOrCompressImage(
+                        context = context,
+                        uri = uri,
+                        folder = "creators",
+                        ownerUid = profile.uid
+                    ).onSuccess { proof = it }
                 }
             }
         }
@@ -575,7 +590,7 @@ fun TargetsPane(targets: List<WorkTarget>) {
     ) {
         if (targets.isEmpty()) {
             item {
-                EmptyStateView("No targets assigned", "Daily, Weekly, Monthly, and Team targets assigned by Admin appear here.")
+                EmptyStateView("No targets assigned", "Daily, Weekly, Monthly, and Team targets assigned to you appear here.")
             }
         } else {
             items(targets, key = { it.id }) { target ->
@@ -810,7 +825,7 @@ fun HistoryAndAnalyticsPane(
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Updated ${formatTimestamp(task.updatedAt ?: task.createdAt)} · ${task.adminRemarks ?: "No admin remarks"}",
+                    "Updated ${formatTimestamp(task.updatedAt ?: task.createdAt)} · ${task.adminRemarks ?: "No remarks"}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

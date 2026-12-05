@@ -2,18 +2,23 @@ package com.example
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Home
@@ -25,18 +30,21 @@ import androidx.compose.material.icons.outlined.WorkOutline
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -50,10 +58,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -61,7 +67,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.model.AppSettings
 import com.example.data.model.MemberStatus
 import com.example.data.model.UserProfile
-import com.example.data.repository.AuthHelper
+import com.example.data.repository.SupabaseSession
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.GlobalSearchSheet
 import com.example.ui.components.YutustoreTopBar
@@ -70,10 +76,6 @@ import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CommunityScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.NotificationsSheet
-import com.example.ui.screens.PendingLoginDraft
-import com.example.ui.screens.PendingRegistrationDraft
-import com.example.ui.screens.PhonePasswordLoginScreen
-import com.example.ui.screens.RegisterProfileScreen
 import com.example.ui.screens.StatusLockScreen
 import com.example.ui.screens.SupportCenterSheet
 import com.example.ui.screens.WalletProfileScreen
@@ -88,10 +90,6 @@ import com.example.ui.viewmodel.SessionViewModel
 import com.example.ui.viewmodel.UiState
 import com.example.ui.viewmodel.WalletViewModel
 import com.example.ui.viewmodel.WorkViewModel
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.auth
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
@@ -123,64 +121,49 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun YutustoreConnectRoot(container: AppContainer) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
-
-    var currentUser by remember { mutableStateOf<FirebaseUser?>(Firebase.auth.currentUser) }
-    var isSigningOut by remember { mutableStateOf(false) }
-    DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            if (!isSigningOut) {
-                currentUser = auth.currentUser
-            }
-        }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
-    }
-
+    val session by container.sessionStore.sessionFlow.collectAsStateWithLifecycle()
+    val isSessionLoaded by container.sessionStore.isLoaded.collectAsStateWithLifecycle()
     val darkOverride by container.themePreferences.isDarkModeOverride
         .collectAsStateWithLifecycle(initialValue = null)
     val darkTheme = darkOverride ?: isSystemInDarkTheme()
     var showSplash by rememberSaveable { mutableStateOf(true) }
-    var pendingDraft by remember { mutableStateOf<PendingRegistrationDraft?>(null) }
-    var pendingLoginDraft by remember { mutableStateOf<PendingLoginDraft?>(null) }
+
+    LaunchedEffect(isSessionLoaded) {
+        if (isSessionLoaded && container.sessionStore.currentSession() != null) {
+            container.userRepo.validateStoredSession()
+        }
+    }
 
     YutustoreConnectTheme(darkTheme = darkTheme) {
-        val user = if (isSigningOut) null else currentUser
         when {
             showSplash -> {
                 YteemSplashScreen(onFinished = { showSplash = false })
             }
-            user == null -> {
+            !isSessionLoaded -> {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            }
+            session == null -> {
                 AuthScreen(
-                    onDraftUpdated = { pendingDraft = it },
-                    onLoginDraftUpdated = { pendingLoginDraft = it },
-                    onAuthSuccess = {
-                        isSigningOut = false
-                        currentUser = Firebase.auth.currentUser
+                    onRegister = { fullName, phone, pass ->
+                        container.userRepo.register(fullName, phone, pass)
+                    },
+                    onLogin = { identifier, pass ->
+                        container.userRepo.login(identifier, pass)
                     }
                 )
             }
             else -> {
-                key(user.uid) {
+                val activeSession = session!!
+                key(activeSession.uid, activeSession.portalMode) {
                     AuthenticatedAppShell(
-                        uid = user.uid,
+                        session = activeSession,
                         container = container,
                         isDarkModeOverride = darkOverride,
-                        pendingDraft = pendingDraft,
-                        onClearDraft = { pendingDraft = null },
-                        pendingLoginDraft = pendingLoginDraft,
-                        onClearLoginDraft = { pendingLoginDraft = null },
                         onSignOut = {
-                            isSigningOut = true
-                            currentUser = null
-                            pendingDraft = null
-                            pendingLoginDraft = null
-                            AuthHelper.signOut(credentialManager, scope) {
-                                isSigningOut = false
-                                currentUser = null
-                            }
+                            scope.launch { container.userRepo.logout() }
                         }
                     )
                 }
@@ -191,47 +174,51 @@ private fun YutustoreConnectRoot(container: AppContainer) {
 
 @Composable
 private fun AuthenticatedAppShell(
-    uid: String,
+    session: SupabaseSession,
     container: AppContainer,
     isDarkModeOverride: Boolean?,
-    pendingDraft: PendingRegistrationDraft?,
-    onClearDraft: () -> Unit,
-    pendingLoginDraft: PendingLoginDraft?,
-    onClearLoginDraft: () -> Unit,
     onSignOut: () -> Unit
 ) {
+    val uid = session.uid
     val sessionViewModel: SessionViewModel = viewModel(
-        key = "session_$uid",
+        key = "session_${uid}_${session.portalMode}",
         factory = viewModelFactory {
-            initializer { SessionViewModel(container.userRepo, container.themePreferences, uid) }
+            initializer {
+                SessionViewModel(
+                    userRepo = container.userRepo,
+                    themePreferences = container.themePreferences,
+                    currentUserId = uid,
+                    isAdminPortal = session.isAdminPortal
+                )
+            }
         }
     )
     val feedViewModel: HomeFeedViewModel = viewModel(
-        key = "feed_$uid",
+        key = "feed_${uid}_${session.portalMode}",
         factory = viewModelFactory {
             initializer { HomeFeedViewModel(container.feedRepo, container.themePreferences, uid) }
         }
     )
     val communityViewModel: CommunityViewModel = viewModel(
-        key = "community_$uid",
+        key = "community_${uid}_${session.portalMode}",
         factory = viewModelFactory {
             initializer { CommunityViewModel(container.communityRepo, container.userRepo, uid) }
         }
     )
     val workViewModel: WorkViewModel = viewModel(
-        key = "work_$uid",
+        key = "work_${uid}_${session.portalMode}",
         factory = viewModelFactory {
             initializer { WorkViewModel(container.workRepo, uid) }
         }
     )
     val walletViewModel: WalletViewModel = viewModel(
-        key = "wallet_$uid",
+        key = "wallet_${uid}_${session.portalMode}",
         factory = viewModelFactory {
             initializer { WalletViewModel(container.walletRepo, uid) }
         }
     )
     val adminViewModel: AdminViewModel = viewModel(
-        key = "admin_$uid",
+        key = "admin_${uid}_${session.portalMode}",
         factory = viewModelFactory {
             initializer { AdminViewModel(container.userRepo, container.feedRepo) }
         }
@@ -239,12 +226,9 @@ private fun AuthenticatedAppShell(
 
     val settingsState by sessionViewModel.appSettings.collectAsStateWithLifecycle()
     val profileState by sessionViewModel.myProfile.collectAsStateWithLifecycle()
-    val credentialsState by sessionViewModel.myCredentials.collectAsStateWithLifecycle()
-    val isVaultUnlocked by sessionViewModel.isVaultUnlocked.collectAsStateWithLifecycle()
     val notificationsState by sessionViewModel.notifications.collectAsStateWithLifecycle()
     val announcementsState by sessionViewModel.announcements.collectAsStateWithLifecycle()
     val ticketsState by sessionViewModel.mySupportTickets.collectAsStateWithLifecycle()
-    val isSessionBusy by sessionViewModel.isBusy.collectAsStateWithLifecycle()
 
     val settings = (settingsState as? UiState.Success)?.data ?: AppSettings()
 
@@ -256,115 +240,74 @@ private fun AuthenticatedAppShell(
         }
         is UiState.Error -> {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                EmptyStateView("Unable to load profile", pState.message)
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
+                    EmptyStateView("Unable to load profile", pState.message)
+                    Spacer(Modifier.height(16.dp))
+                    OutlinedButton(onClick = onSignOut) { Text("Back to Login") }
+                }
             }
         }
         is UiState.Success -> {
             val profile = pState.data
             if (profile == null) {
-                RegisterProfileScreen(
-                    settings = settings,
-                    isBusy = isSessionBusy,
-                    initialDraft = pendingDraft,
-                    onRegister = { fullName, phoneNumber, password ->
-                        onClearDraft()
-                        sessionViewModel.registerProfile(
-                            fullName = fullName,
-                            phoneNumber = phoneNumber,
-                            password = password,
-                            requireApproval = settings.requireAdminApproval
-                        )
-                    },
-                    onSignOut = onSignOut
-                )
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
+                        EmptyStateView("Session Expired", "Please login again to continue.")
+                        Spacer(Modifier.height(16.dp))
+                        OutlinedButton(onClick = onSignOut) { Text("Go to Login") }
+                    }
+                }
             } else {
-                LaunchedEffect(profile.isAdminUser) {
-                    communityViewModel.configureRole(profile.isAdminUser)
-                    workViewModel.configureRole(profile.isAdminUser)
-                    walletViewModel.configureRole(profile.isAdminUser)
-                    adminViewModel.configureRole(profile.isAdminUser)
+                val isAdminSession = session.isAdminPortal && profile.isAdminUser
+                LaunchedEffect(isAdminSession) {
+                    communityViewModel.configureRole(isAdminSession)
+                    workViewModel.configureRole(isAdminSession)
+                    walletViewModel.configureRole(isAdminSession)
+                    adminViewModel.configureRole(isAdminSession)
                 }
 
-                if (!isVaultUnlocked) {
-                    when (val credState = credentialsState) {
-                        is UiState.Loading -> {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator()
-                            }
-                        }
-                        is UiState.Error -> {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                EmptyStateView("Unable to verify login", credState.message)
-                            }
-                        }
-                        is UiState.Success -> {
-                            PhonePasswordLoginScreen(
-                                profile = profile,
-                                storedCred = credState.data,
-                                isBusy = isSessionBusy,
-                                initialLoginDraft = pendingLoginDraft,
-                                onConsumeLoginDraft = onClearLoginDraft,
-                                onLogin = { phone, password, onErr ->
-                                    sessionViewModel.loginWithPhoneAndPassword(
-                                        phoneNumber = phone,
-                                        password = password,
-                                        storedCred = credState.data,
-                                        onError = onErr
-                                    )
-                                },
-                                onSetupCredentials = { phone, password, onErr ->
-                                    sessionViewModel.setupPhoneAndPassword(
-                                        phoneNumber = phone,
-                                        password = password,
-                                        onError = onErr
-                                    )
-                                },
-                                onSignOut = onSignOut
-                            )
-                        }
+                when {
+                    settings.maintenanceMode && !isAdminSession -> {
+                        StatusLockScreen(
+                            title = "Maintenance in Progress",
+                            message = "yteem is undergoing scheduled maintenance. Please check back shortly.",
+                            isMaintenance = true,
+                            onSignOut = onSignOut
+                        )
                     }
-                } else {
-                    when {
-                        settings.maintenanceMode && !profile.isAdminUser -> {
-                            StatusLockScreen(
-                                title = "Maintenance in Progress",
-                                message = "yteem is undergoing scheduled maintenance. Please check back shortly.",
-                                isMaintenance = true,
-                                onSignOut = { sessionViewModel.lockToLoginScreen() }
-                            )
-                        }
-                        profile.statusEnum == MemberStatus.PENDING && !profile.isAdminUser -> {
-                            StatusLockScreen(
-                                title = "Approval Pending",
-                                message = "Welcome ${profile.fullName} (${profile.memberCode}). Your account is awaiting Admin approval.",
-                                onSignOut = { sessionViewModel.lockToLoginScreen() }
-                            )
-                        }
-                        profile.statusEnum == MemberStatus.BLOCKED && !profile.isAdminUser -> {
-                            StatusLockScreen(
-                                title = "Account Blocked",
-                                message = "Your access to yteem has been restricted by Admin. Please contact support.",
-                                isBlocked = true,
-                                onSignOut = { sessionViewModel.lockToLoginScreen() }
-                            )
-                        }
-                        else -> {
-                            ActiveWorkspaceShell(
-                                profile = profile,
-                                settings = settings,
-                                isDarkModeOverride = isDarkModeOverride,
-                                notifications = (notificationsState as? UiState.Success)?.data ?: emptyList(),
-                                announcements = (announcementsState as? UiState.Success)?.data ?: emptyList(),
-                                supportTickets = (ticketsState as? UiState.Success)?.data ?: emptyList(),
-                                sessionViewModel = sessionViewModel,
-                                feedViewModel = feedViewModel,
-                                communityViewModel = communityViewModel,
-                                workViewModel = workViewModel,
-                                walletViewModel = walletViewModel,
-                                adminViewModel = adminViewModel,
-                                onSignOut = { sessionViewModel.lockToLoginScreen() }
-                            )
-                        }
+                    profile.statusEnum == MemberStatus.PENDING && !isAdminSession -> {
+                        StatusLockScreen(
+                            title = "Approval Pending",
+                            message = "Welcome ${profile.fullName} (${profile.memberCode}). Your account is awaiting approval.",
+                            onSignOut = onSignOut
+                        )
+                    }
+                    profile.statusEnum == MemberStatus.BLOCKED && !isAdminSession -> {
+                        StatusLockScreen(
+                            title = "Account Blocked",
+                            message = "Your access to yteem has been restricted. Please contact support.",
+                            isBlocked = true,
+                            onSignOut = onSignOut
+                        )
+                    }
+                    else -> {
+                        ActiveWorkspaceShell(
+                            profile = profile,
+                            isAdminSession = isAdminSession,
+                            currentAdminIdentifier = session.adminIdentifier,
+                            settings = settings,
+                            isDarkModeOverride = isDarkModeOverride,
+                            notifications = (notificationsState as? UiState.Success)?.data ?: emptyList(),
+                            announcements = (announcementsState as? UiState.Success)?.data ?: emptyList(),
+                            supportTickets = (ticketsState as? UiState.Success)?.data ?: emptyList(),
+                            sessionViewModel = sessionViewModel,
+                            feedViewModel = feedViewModel,
+                            communityViewModel = communityViewModel,
+                            workViewModel = workViewModel,
+                            walletViewModel = walletViewModel,
+                            adminViewModel = adminViewModel,
+                            onSignOut = onSignOut
+                        )
                     }
                 }
             }
@@ -372,9 +315,12 @@ private fun AuthenticatedAppShell(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ActiveWorkspaceShell(
     profile: UserProfile,
+    isAdminSession: Boolean,
+    currentAdminIdentifier: String,
     settings: AppSettings,
     isDarkModeOverride: Boolean?,
     notifications: List<com.example.data.model.AppNotification>,
@@ -401,7 +347,7 @@ private fun ActiveWorkspaceShell(
     }
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
-    var showAdminPanel by rememberSaveable { mutableStateOf(false) }
+    var showAdminInbox by rememberSaveable { mutableStateOf(false) }
     var showCreatePostSheet by remember { mutableStateOf(false) }
     var showNotificationsSheet by remember { mutableStateOf(false) }
     var showSearchSheet by remember { mutableStateOf(false) }
@@ -413,35 +359,86 @@ private fun ActiveWorkspaceShell(
 
     val myConvState by communityViewModel.myConversation.collectAsStateWithLifecycle()
     val allConvsState by communityViewModel.allConversations.collectAsStateWithLifecycle()
-    val unreadMessagesCount = if (profile.isAdminUser) {
+    val unreadMessagesCount = if (isAdminSession) {
         ((allConvsState as? UiState.Success)?.data ?: emptyList()).sumOf { it.unreadByAdmin }.toInt()
     } else {
         ((myConvState as? UiState.Success)?.data?.unreadByMember ?: 0L).toInt()
     }
     val unreadNotificationsCount = notifications.count { !it.read }
 
-    if (showAdminPanel && profile.isAdminUser) {
-        Scaffold(
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            contentWindowInsets = WindowInsets(0, 0, 0, 0)
-        ) { innerPadding ->
-            Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-                AdminPanelScreen(
-                    adminActor = profile,
-                    settings = settings,
-                    supportTickets = supportTickets,
-                    adminViewModel = adminViewModel,
-                    feedViewModel = feedViewModel,
-                    workViewModel = workViewModel,
-                    walletViewModel = walletViewModel,
-                    onMessageMember = { uid ->
-                        chatTargetMemberUid = uid
-                        showAdminPanel = false
-                        selectedTab = 1
-                    },
-                    onShowToast = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
-                    onClose = { showAdminPanel = false }
-                )
+    if (isAdminSession) {
+        if (showAdminInbox) {
+            BackHandler {
+                showAdminInbox = false
+                chatTargetMemberUid = null
+            }
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val isExpandedWidth = maxWidth >= 600.dp
+                Scaffold(
+                    snackbarHost = { SnackbarHost(snackbarHostState) },
+                    topBar = {
+                        TopAppBar(
+                            title = { Text("Member Inbox") },
+                            navigationIcon = {
+                                IconButton(onClick = {
+                                    showAdminInbox = false
+                                    chatTargetMemberUid = null
+                                }) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = "Back to Admin Panel"
+                                    )
+                                }
+                            }
+                        )
+                    }
+                ) { innerPadding ->
+                    Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                        CommunityScreen(
+                            profile = profile,
+                            isAdminSession = true,
+                            allMembers = allMembers,
+                            communityViewModel = communityViewModel,
+                            isExpandedWidth = isExpandedWidth,
+                            initialTargetMemberUid = chatTargetMemberUid,
+                            onConsumeInitialTarget = { chatTargetMemberUid = null }
+                        )
+                    }
+                }
+            }
+        } else {
+            Scaffold(
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                contentWindowInsets = WindowInsets(0, 0, 0, 0)
+            ) { innerPadding ->
+                Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                    AdminPanelScreen(
+                        adminActor = profile,
+                        currentAdminIdentifier = currentAdminIdentifier,
+                        unreadInboxCount = unreadMessagesCount,
+                        settings = settings,
+                        supportTickets = supportTickets,
+                        adminViewModel = adminViewModel,
+                        feedViewModel = feedViewModel,
+                        workViewModel = workViewModel,
+                        walletViewModel = walletViewModel,
+                        onOpenInbox = { showAdminInbox = true },
+                        onMessageMember = { targetUid ->
+                            chatTargetMemberUid = targetUid
+                            showAdminInbox = true
+                        },
+                        onUpdateAdminCredentials = { newId, newPassword, onErr, onSucc ->
+                            sessionViewModel.updateAdminPortalCredentials(
+                                newIdentifier = newId,
+                                newPassword = newPassword,
+                                onError = onErr,
+                                onSuccess = onSucc
+                            )
+                        },
+                        onShowToast = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+                        onLockOrLogout = onSignOut
+                    )
+                }
             }
         }
     } else {
@@ -456,10 +453,11 @@ private fun ActiveWorkspaceShell(
                         profile = profile,
                         unreadNotifications = unreadNotificationsCount,
                         showCreatePost = selectedTab == 0 && profile.canPost && settings.allowPosting,
+                        showAdminButton = false,
                         onCreatePostClick = { showCreatePostSheet = true },
                         onSearchClick = { showSearchSheet = true },
                         onNotificationsClick = { showNotificationsSheet = true },
-                        onAdminPanelClick = { showAdminPanel = true },
+                        onAdminPanelClick = {},
                         onAvatarClick = { selectedTab = 3 }
                     )
                 },
@@ -543,17 +541,19 @@ private fun ActiveWorkspaceShell(
                         when (selectedTab) {
                             0 -> HomeScreen(
                                 profile = profile,
+                                isAdminSession = false,
                                 settings = settings,
                                 announcements = announcements,
                                 feedViewModel = feedViewModel,
                                 showCreateSheet = showCreatePostSheet,
                                 onDismissCreateSheet = { showCreatePostSheet = false },
                                 onOpenCreateSheet = { showCreatePostSheet = true },
-                                onOpenAdminPanel = { showAdminPanel = true },
+                                onOpenAdminPanel = {},
                                 onShowToast = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
                             )
                             1 -> CommunityScreen(
                                 profile = profile,
+                                isAdminSession = false,
                                 allMembers = allMembers,
                                 communityViewModel = communityViewModel,
                                 isExpandedWidth = isExpandedWidth,

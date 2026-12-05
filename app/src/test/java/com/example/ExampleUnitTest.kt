@@ -1,16 +1,111 @@
 package com.example
 
-import org.junit.Assert.*
+import com.example.data.model.AppTimestamp
+import com.example.data.repository.PasswordCryptoHelper
+import com.example.data.repository.SupabaseRestClient
+import com.example.data.repository.SupabaseStorageHelper
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * Example local unit test, which will execute on the development machine (host).
- *
- * See [testing documentation](http://d.android.com/tools/testing).
- */
 class ExampleUnitTest {
+
   @Test
-  fun addition_isCorrect() {
-    assertEquals(4, 2 + 2)
+  fun identifierNormalizationAndPhoneMatchingWork() {
+    assertTrue(PasswordCryptoHelper.identifiersMatch("vivek", "VIVEK"))
+    assertTrue(PasswordCryptoHelper.identifiersMatch("98765 43210", "9876543210"))
+    assertFalse(PasswordCryptoHelper.identifiersMatch("vivek", "otheruser"))
+    assertEquals("9876543210", PasswordCryptoHelper.normalizePhone("98765-43210"))
+  }
+
+  @Test
+  fun appTimestampParsesPostgresIsoTimestampsAndFormatsUtc() {
+    val withMicros = AppTimestamp.parseIso("2026-12-05T07:15:02.123456+00:00")
+    val withZulu = AppTimestamp.parseIso("2026-12-05T07:15:02Z")
+    assertNotNull(withMicros)
+    assertNotNull(withZulu)
+    assertEquals(withZulu!!.seconds, withMicros!!.seconds)
+    assertEquals("2026-12-05T07:15:02Z", withZulu.toIsoString())
+    assertNull(AppTimestamp.parseIso(null))
+    assertNull(AppTimestamp.parseIso("  "))
+  }
+
+  @Test
+  fun supabaseRestUrlAndErrorParsing() {
+    val url = SupabaseRestClient.buildRestUrl(
+      baseUrl = "https://demo.supabase.co/",
+      path = "yteem_posts",
+      queryParams = listOf("order" to "pinned.desc,created_at.desc", "limit" to "50")
+    )
+    assertEquals(
+      "https://demo.supabase.co/rest/v1/yteem_posts?order=pinned.desc%2Ccreated_at.desc&limit=50",
+      url
+    )
+
+    val rpcMsg = SupabaseRestClient.extractPostgrestError(
+      httpCode = 400,
+      rawBody = """{"code":"P0001","message":"Invalid username/mobile number or password."}"""
+    )
+    assertEquals("Invalid username/mobile number or password.", rpcMsg)
+
+    val missingTableMsg = SupabaseRestClient.extractPostgrestError(
+      httpCode = 404,
+      rawBody = """{"code":"PGRST205","message":"Could not find the table"}"""
+    )
+    assertTrue(missingTableMsg.contains("supabase_setup.sql"))
+  }
+
+  @Test
+  fun supabaseStorageConfigAndUrlFormatting() {
+    assertFalse(
+      SupabaseStorageHelper.isConfigured(
+        url = "SUPABASE_URL_PLACEHOLDER",
+        anonKey = "SUPABASE_ANON_KEY_PLACEHOLDER"
+      )
+    )
+    assertFalse(
+      SupabaseStorageHelper.isConfigured(
+        url = "https://YOUR_PROJECT.supabase.co",
+        anonKey = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.testtoken"
+      )
+    )
+    assertTrue(
+      SupabaseStorageHelper.isConfigured(
+        url = "https://abcdefghijklmno.supabase.co/",
+        anonKey = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.validpayload.validsig"
+      )
+    )
+    assertTrue(
+      SupabaseStorageHelper.isConfigured(
+        url = "https://abcdefghijklmno.supabase.co",
+        anonKey = "sb_publishable_examplekey_1234567890abcd"
+      )
+    )
+    assertTrue(
+      SupabaseStorageHelper.isJwtKey("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.validpayload.validsig")
+    )
+    assertFalse(
+      SupabaseStorageHelper.isJwtKey("sb_publishable_examplekey_1234567890abcd")
+    )
+    assertEquals("yteem-media", SupabaseStorageHelper.resolvedBucket("  "))
+    assertEquals(
+      "https://demo.supabase.co/storage/v1/object/yteem-media/posts/u1/img.jpg",
+      SupabaseStorageHelper.buildUploadEndpoint(
+        baseUrl = "https://demo.supabase.co/",
+        bucket = "yteem-media",
+        objectPath = "/posts/u1/img.jpg"
+      )
+    )
+    assertEquals(
+      "https://demo.supabase.co/storage/v1/object/public/yteem-media/posts/u1/img.jpg",
+      SupabaseStorageHelper.buildPublicObjectUrl(
+        baseUrl = "https://demo.supabase.co/",
+        bucket = "yteem-media",
+        objectPath = "posts/u1/img.jpg"
+      )
+    )
   }
 }

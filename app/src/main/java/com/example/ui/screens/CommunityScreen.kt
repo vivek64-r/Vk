@@ -395,7 +395,12 @@ private fun PrivateChatThreadPane(
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             scope.launch {
-                ImageCompressionHelper.compressUriToDataUri(context, uri, maxDimension = 720, quality = 65).onSuccess {
+                ImageCompressionHelper.uploadOrCompressImage(
+                    context = context,
+                    uri = uri,
+                    folder = "chat",
+                    ownerUid = targetMemberUid
+                ).onSuccess {
                     attachData = it
                     attachName = ImageCompressionHelper.readDisplayName(context, uri)
                 }

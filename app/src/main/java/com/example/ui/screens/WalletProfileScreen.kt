@@ -139,17 +139,25 @@ fun WalletProfileScreen(
     val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             scope.launch {
-                ImageCompressionHelper.compressUriToDataUri(context, uri, maxDimension = 360, quality = 65)
-                    .onSuccess { dataUri ->
-                        sessionViewModel.updateProfile(
-                            fullName = profile.fullName,
-                            username = profile.username,
-                            photoUrl = dataUri,
-                            notifyPosts = profile.notifyPosts,
-                            notifyWork = profile.notifyWork,
-                            notifyWallet = profile.notifyWallet
-                        )
-                    }
+                ImageCompressionHelper.uploadOrCompressImage(
+                    context = context,
+                    uri = uri,
+                    folder = "avatars",
+                    ownerUid = profile.uid,
+                    hdMaxDimension = 640,
+                    hdQuality = 84,
+                    fallbackMaxDimension = 360,
+                    fallbackQuality = 65
+                ).onSuccess { photoRef ->
+                    sessionViewModel.updateProfile(
+                        fullName = profile.fullName,
+                        username = profile.username,
+                        photoUrl = photoRef,
+                        notifyPosts = profile.notifyPosts,
+                        notifyWork = profile.notifyWork,
+                        notifyWallet = profile.notifyWallet
+                    )
+                }
             }
         }
     }
@@ -552,7 +560,7 @@ private fun WithdrawalFormCard(
         }
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "Minimum payout: ₹$minWithdrawal · Only 1 active request allowed at a time. Admin verifies and settles payouts directly.",
+            text = "Minimum payout: ₹$minWithdrawal · Only 1 active request allowed at a time. Support verifies and settles payouts directly.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -605,7 +613,7 @@ private fun WithdrawalHistoryRow(wd: WithdrawalRequest, onViewProof: (String) ->
         ) {
             Column {
                 Text("${wd.requestCode} · ₹${wd.amount}", style = MaterialTheme.typography.titleSmall, fontFamily = JetBrainsMonoFamily)
-                Text("Admin Managed Payout", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Direct Managed Payout", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             StatusPill(wd.status, tone)
         }
@@ -649,7 +657,12 @@ private fun TransactionLedgerRow(tx: WalletTransaction) {
                 }
                 Spacer(Modifier.width(10.dp))
                 Column {
-                    Text("${tx.txCode} · ${tx.reasonCategory.replace('_', ' ')}", style = MaterialTheme.typography.titleSmall)
+                    val categoryLabel = if (tx.reasonCategory == "ADMIN_ADJUSTMENT") {
+                        "ACCOUNT ADJUSTMENT"
+                    } else {
+                        tx.reasonCategory.replace('_', ' ')
+                    }
+                    Text("${tx.txCode} · $categoryLabel", style = MaterialTheme.typography.titleSmall)
                     if (tx.reasonNote.isNotBlank()) {
                         Text(tx.reasonNote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -703,7 +716,7 @@ private fun PrivateProfileHeaderCard(
                     MemberCodeBadge(profile.memberCode)
                 }
                 Text(
-                    text = if (!profile.phoneNumber.isNullOrBlank()) "@${profile.username} · ${profile.phoneNumber}" else "@${profile.username} · ${profile.email}",
+                    text = if (!profile.phoneNumber.isNullOrBlank()) "@${profile.username} · ${profile.phoneNumber}" else "@${profile.username} · ${profile.memberCode}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
