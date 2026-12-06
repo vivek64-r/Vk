@@ -149,13 +149,13 @@ fun YteemSplashScreen(
                 shape = RoundedCornerShape(36.dp),
                 border = BorderStroke(2.dp, LuxuryGold.copy(alpha = 0.85f)),
                 shadowElevation = 16.dp,
-                color = LuxuryNavyMid
+                color = Color.White
             ) {
                 Image(
-                    painter = painterResource(id = R.drawable.img_yteem_splash_logo_1796438757701),
+                    painter = painterResource(id = R.drawable.yteem_brand_logo),
                     contentDescription = "yteem logo",
-                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(36.dp)),
-                    contentScale = ContentScale.Crop
+                    modifier = Modifier.fillMaxSize().padding(10.dp).clip(RoundedCornerShape(28.dp)),
+                    contentScale = ContentScale.Fit
                 )
             }
 
@@ -249,14 +249,14 @@ fun AuthScreen(
                 shape = RoundedCornerShape(28.dp),
                 border = BorderStroke(2.dp, LuxuryGold.copy(alpha = 0.75f)),
                 shadowElevation = 8.dp,
-                color = LuxuryNavyMid,
+                color = Color.White,
                 modifier = Modifier.size(if (stage == AuthStage.WELCOME) 116.dp else 82.dp)
             ) {
                 Image(
-                    painter = painterResource(id = R.drawable.img_yteem_splash_logo_1796438757701),
+                    painter = painterResource(id = R.drawable.yteem_brand_logo),
                     contentDescription = "yteem emblem",
-                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(28.dp)),
-                    contentScale = ContentScale.Crop
+                    modifier = Modifier.fillMaxSize().padding(8.dp).clip(RoundedCornerShape(22.dp)),
+                    contentScale = ContentScale.Fit
                 )
             }
             Spacer(Modifier.height(14.dp))
@@ -287,9 +287,9 @@ fun AuthScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        FeaturePill(Icons.Filled.Groups, "Social Feed & Support Desk")
-                        FeaturePill(Icons.Filled.TaskAlt, "Tasks, Creators & Targets")
-                        FeaturePill(Icons.Filled.AccountBalanceWallet, "Private Wallet & Payouts")
+                        FeaturePill(Icons.Filled.Groups, "YTEEM help/advise")
+                        FeaturePill(Icons.Filled.TaskAlt, "YouTube, IG & FB Tasks")
+                        FeaturePill(Icons.Filled.AccountBalanceWallet, "Wallet & Fast Payouts")
                     }
                     Spacer(Modifier.height(22.dp))
 

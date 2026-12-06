@@ -14,6 +14,7 @@ import com.example.data.model.UserProfile
 import com.example.data.repository.FeedRepository
 import com.example.data.repository.UserAndSettingsRepository
 import com.example.data.repository.extractFirestoreMessage
+import com.example.notifications.BroadcastMessage
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -58,6 +59,17 @@ class AdminViewModel(
             else userRepo.observeAuditLogs().asUiState("Failed to load audit logs")
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(0L), UiState.Success(emptyList()))
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val broadcasts: StateFlow<UiState<List<BroadcastMessage>>> = _isAdminMode
+        .flatMapLatest { isAdmin ->
+            if (!isAdmin) flowOf(UiState.Success(emptyList()))
+            else userRepo.observeBroadcasts().asUiState("Failed to load broadcast history")
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(0L), UiState.Success(emptyList()))
+
+    private val _isSendingBroadcast = MutableStateFlow(false)
+    val isSendingBroadcast: StateFlow<Boolean> = _isSendingBroadcast
 
     fun configureRole(isAdmin: Boolean) {
         _isAdminMode.value = isAdmin
@@ -147,6 +159,35 @@ class AdminViewModel(
             userRepo.adminSaveGlobalSettings(settings, adminActor)
                 .onSuccess { _events.tryEmit("Global platform settings saved") }
                 .onFailure { _events.tryEmit(extractFirestoreMessage(it, "Settings save failed")) }
+        }
+    }
+
+    fun sendBroadcast(
+        title: String,
+        body: String,
+        priority: String,
+        onDone: () -> Unit
+    ) {
+        viewModelScope.launch {
+            _isSendingBroadcast.value = true
+            try {
+                userRepo.adminSendBroadcast(title, body, priority)
+                    .onSuccess { count ->
+                        _events.tryEmit("Push notification sent to all devices ($count members)!")
+                        onDone()
+                    }
+                    .onFailure { _events.tryEmit(extractFirestoreMessage(it, "Failed to send broadcast")) }
+            } finally {
+                _isSendingBroadcast.value = false
+            }
+        }
+    }
+
+    fun deleteBroadcast(broadcastId: String) {
+        viewModelScope.launch {
+            userRepo.adminDeleteBroadcast(broadcastId)
+                .onSuccess { _events.tryEmit("Broadcast removed") }
+                .onFailure { _events.tryEmit(extractFirestoreMessage(it, "Delete failed")) }
         }
     }
 }

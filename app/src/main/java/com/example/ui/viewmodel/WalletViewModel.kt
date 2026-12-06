@@ -2,6 +2,7 @@ package com.example.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.model.PayoutMethod
 import com.example.data.model.TxDirection
 import com.example.data.model.TxReasonCategory
 import com.example.data.model.UserProfile
@@ -71,17 +72,33 @@ class WalletViewModel(
         existingWithdrawals: List<WithdrawalRequest>,
         amount: Long,
         minWithdrawalAmount: Long,
+        payoutMethod: PayoutMethod,
+        upiId: String,
+        bankAccountHolder: String,
+        bankAccountNumber: String,
+        bankIfscCode: String,
         onDone: () -> Unit
     ) {
         viewModelScope.launch {
             _busy.value = true
-            val res = walletRepo.requestWithdrawal(member, wallet, existingWithdrawals, amount, minWithdrawalAmount)
+            val res = walletRepo.requestWithdrawal(
+                member = member,
+                wallet = wallet,
+                existingWithdrawals = existingWithdrawals,
+                amount = amount,
+                minWithdrawalAmount = minWithdrawalAmount,
+                payoutMethod = payoutMethod,
+                upiId = upiId,
+                bankAccountHolder = bankAccountHolder,
+                bankAccountNumber = bankAccountNumber,
+                bankIfscCode = bankIfscCode
+            )
             _busy.value = false
             res.onSuccess {
-                _events.tryEmit("Payout request submitted")
+                _events.tryEmit("Withdrawal request submitted")
                 onDone()
             }.onFailure {
-                _events.tryEmit(extractFirestoreMessage(it, "Payout request failed"))
+                _events.tryEmit(extractFirestoreMessage(it, "Withdrawal request failed"))
             }
         }
     }

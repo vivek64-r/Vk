@@ -77,6 +77,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -100,7 +101,12 @@ import com.example.ui.components.MemberAvatar
 import com.example.ui.components.MemberCodeBadge
 import com.example.ui.components.SectionCard
 import com.example.ui.components.StatusPill
+import com.example.ui.components.VipSegmentedTabs
 import com.example.ui.components.formatRelativeTime
+import com.example.ui.theme.BluePrimary
+import com.example.ui.theme.OrangeAccent
+import com.example.ui.theme.VipGoldBright
+import com.example.ui.theme.VipMagenta
 import com.example.ui.viewmodel.HomeFeedViewModel
 import com.example.ui.viewmodel.UiState
 import kotlinx.coroutines.launch
@@ -235,29 +241,48 @@ fun HomeScreen(
                         item(key = "announcement_banner") {
                             val latest = announcements.firstOrNull()
                             Surface(
-                                shape = MaterialTheme.shapes.medium,
-                                color = MaterialTheme.colorScheme.secondaryContainer
+                                shape = RoundedCornerShape(20.dp),
+                                color = Color.Transparent,
+                                border = BorderStroke(1.dp, VipGoldBright.copy(alpha = 0.55f)),
+                                shadowElevation = 3.dp
                             ) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(
+                                            Brush.horizontalGradient(
+                                                listOf(BluePrimary, VipMagenta, OrangeAccent)
+                                            )
+                                        )
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(
-                                        Icons.Filled.Campaign,
-                                        contentDescription = "Announcement",
-                                        tint = MaterialTheme.colorScheme.secondary
-                                    )
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color.White.copy(alpha = 0.2f),
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                Icons.Filled.Campaign,
+                                                contentDescription = "VIP Update",
+                                                tint = VipGoldBright,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
                                     Spacer(Modifier.width(10.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = latest?.title ?: "Team Announcement",
+                                            text = latest?.title ?: "VIP Broadcast",
                                             style = MaterialTheme.typography.titleSmall,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color.White
                                         )
                                         Text(
                                             text = latest?.message ?: settings.announcement,
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                                            color = Color.White.copy(alpha = 0.92f)
                                         )
                                     }
                                 }
@@ -301,18 +326,13 @@ fun HomeScreen(
                     }
 
                     item(key = "feed_filters") {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            FeedFilter.entries.forEach { f ->
-                                FilterChip(
-                                    selected = filter == f,
-                                    onClick = { filter = f },
-                                    label = { Text(f.label) }
-                                )
+                        VipSegmentedTabs(
+                            tabs = listOf("Explore Feed", "Saved Posts"),
+                            selectedIndex = if (filter == FeedFilter.SAVED) 1 else 0,
+                            onSelect = { idx ->
+                                filter = if (idx == 1) FeedFilter.SAVED else FeedFilter.ALL
                             }
-                        }
+                        )
                     }
 
                     if (hasNewPosts) {

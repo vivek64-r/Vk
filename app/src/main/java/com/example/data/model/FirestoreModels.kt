@@ -105,6 +105,7 @@ data class AppSettings(
     val allowPosting: Boolean = true,
     val minWithdrawalAmount: Long = 100L,
     val supportReplyTargetHours: Long = 2L,
+    val telegramUrl: String = "https://t.me/yteemofficial",
     val termsSummary: String = "All community posts, tasks, creator records, and payouts follow yteem moderation and verification rules.",
     val privacySummary: String = "Your private profile, login credentials, direct support messages, wallet balance, and work history are strictly isolated.",
     val updatedAt: AppTimestamp? = null
@@ -378,6 +379,56 @@ data class WalletTransaction(
     val categoryEnum: TxReasonCategory get() = enumValueOrDefault(reasonCategory, TxReasonCategory.OTHER)
 }
 
+enum class PayoutMethod(val displayName: String) {
+    UPI("UPI"),
+    BANK("Bank")
+}
+
+object PayoutDetailsValidator {
+    private val UPI_REGEX = Regex("^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9.-]{2,}$")
+    private val ACCOUNT_NUMBER_REGEX = Regex("^[0-9]{9,18}$")
+    private val IFSC_REGEX = Regex("^[A-Z]{4}0[A-Z0-9]{6}$")
+
+    fun normalizeUpiId(raw: String): String = raw.trim().lowercase()
+
+    fun normalizeAccountNumber(raw: String): String = raw.filter { it.isDigit() }.take(18)
+
+    fun normalizeIfscCode(raw: String): String =
+        raw.uppercase().filter { it.isLetterOrDigit() }.take(11)
+
+    fun isValidUpiId(raw: String): Boolean = UPI_REGEX.matches(normalizeUpiId(raw))
+
+    fun isValidAccountNumber(raw: String): Boolean = ACCOUNT_NUMBER_REGEX.matches(raw.trim())
+
+    fun isValidIfscCode(raw: String): Boolean = IFSC_REGEX.matches(raw.trim().uppercase())
+
+    fun validateUpiId(raw: String): String? {
+        val clean = normalizeUpiId(raw)
+        if (clean.isBlank()) return "Enter your UPI ID (e.g. name@upi)"
+        if (!UPI_REGEX.matches(clean)) return "Enter a valid UPI ID (e.g. name@upi)"
+        return null
+    }
+
+    fun validateBankAccount(
+        accountHolder: String,
+        accountNumber: String,
+        ifscCode: String
+    ): String? {
+        val holder = accountHolder.trim()
+        val accNo = accountNumber.trim()
+        val ifsc = ifscCode.trim().uppercase()
+        if (holder.length < 2) return "Enter account holder name"
+        if (!ACCOUNT_NUMBER_REGEX.matches(accNo)) return "Enter a valid 9-18 digit bank account number"
+        if (!IFSC_REGEX.matches(ifsc)) return "Enter a valid 11-character IFSC code (e.g. SBIN0001234)"
+        return null
+    }
+
+    fun maskAccountNumber(accountNumber: String): String {
+        val digits = accountNumber.filter { it.isDigit() }
+        return if (digits.length >= 4) "••••${digits.takeLast(4)}" else digits
+    }
+}
+
 @Keep
 data class WithdrawalRequest(
     val id: String = "",
@@ -386,7 +437,11 @@ data class WithdrawalRequest(
     val memberCode: String = "",
     val memberName: String = "",
     val amount: Long = 0L,
+    val payoutMethod: String = PayoutMethod.UPI.name,
     val upiId: String = "",
+    val bankAccountHolder: String = "",
+    val bankAccountNumber: String = "",
+    val bankIfscCode: String = "",
     val status: String = WithdrawalStatus.PENDING.name,
     val paymentProofImage: String? = null,
     val paymentRefId: String? = null,
@@ -396,6 +451,28 @@ data class WithdrawalRequest(
     val updatedAt: AppTimestamp? = null
 ) {
     val statusEnum: WithdrawalStatus get() = enumValueOrDefault(status, WithdrawalStatus.PENDING)
+    val payoutMethodEnum: PayoutMethod get() = enumValueOrDefault(payoutMethod, PayoutMethod.UPI)
+
+    fun userPayoutSummary(): String = when (payoutMethodEnum) {
+        PayoutMethod.BANK -> {
+            val masked = PayoutDetailsValidator.maskAccountNumber(bankAccountNumber)
+            val ifsc = bankIfscCode.uppercase()
+            if (masked.isNotBlank() && ifsc.isNotBlank()) "Bank · $masked · $ifsc"
+            else if (masked.isNotBlank()) "Bank · $masked"
+            else "Bank Transfer"
+        }
+        PayoutMethod.UPI -> if (upiId.isNotBlank()) "UPI · $upiId" else "UPI Payout"
+    }
+
+    fun adminPayoutDetails(): String = when (payoutMethodEnum) {
+        PayoutMethod.BANK -> buildString {
+            append("Bank: ")
+            if (bankAccountHolder.isNotBlank()) append(bankAccountHolder).append(" · ")
+            append("A/C ").append(bankAccountNumber.ifBlank { "-" })
+            append(" · IFSC ").append(bankIfscCode.uppercase().ifBlank { "-" })
+        }
+        PayoutMethod.UPI -> "UPI: ${upiId.ifBlank { "-" }}"
+    }
 }
 
 @Keep

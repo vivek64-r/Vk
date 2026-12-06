@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import com.example.R
 import com.example.data.model.CreatorRecord
 import com.example.data.model.SocialPost
 import com.example.data.model.SupportTicket
@@ -362,135 +364,223 @@ fun YutustoreTopBar(
     showCreatePost: Boolean,
     showAdminButton: Boolean = false,
     onCreatePostClick: () -> Unit,
-    onSearchClick: () -> Unit,
+    onSearchClick: () -> Unit = {},
     onNotificationsClick: () -> Unit,
-    onAdminPanelClick: () -> Unit,
+    onAdminPanelClick: () -> Unit = {},
     onAvatarClick: () -> Unit
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 2.dp
+        shadowElevation = 3.dp
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // Brand mark + Wordmark
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Official yteem Brand Logo
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color.White,
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.2.dp,
+                        com.example.ui.theme.VipGold.copy(alpha = 0.7f)
+                    ),
+                    shadowElevation = 2.dp,
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.yteem_brand_logo),
+                        contentDescription = "yteem logo",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize().padding(3.dp)
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = appName,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(99.dp),
+                            color = com.example.ui.theme.VipGold.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = "VIP",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Black,
+                                color = com.example.ui.theme.VipGoldDeep,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    if (profile != null) {
+                        Text(
+                            text = "${profile.fullName} · ${profile.memberCode}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                if (showCreatePost) {
+                    IconButton(
+                        onClick = onCreatePostClick,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("create_post_button")
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(com.example.ui.theme.VipMagenta, com.example.ui.theme.VipSunset)
+                                    )
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Add,
+                                contentDescription = "Create New Post",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+
+                IconButton(
+                    onClick = onNotificationsClick,
+                    modifier = Modifier.minimumInteractiveComponentSize().testTag("notifications_button")
+                ) {
+                    BadgedBox(
+                        badge = {
+                            if (unreadNotifications > 0) {
+                                Badge(containerColor = com.example.ui.theme.VipMagenta) {
+                                    Text(
+                                        text = if (unreadNotifications > 99) "99+" else "$unreadNotifications",
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
+                    ) {
+                        Icon(
+                            Icons.Filled.Notifications,
+                            contentDescription = "Notifications",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+
+                if (profile != null) {
+                    Spacer(Modifier.width(4.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(com.example.ui.theme.VipGold, com.example.ui.theme.VipMagenta)
+                                )
+                            )
+                            .padding(2.dp)
+                            .clickable { onAvatarClick() }
+                            .testTag("header_avatar_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        MemberAvatar(
+                            name = profile.fullName,
+                            photoUrl = profile.photoUrl,
+                            size = 34.dp
+                        )
+                    }
+                }
+            }
             Box(
                 modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(11.dp))
+                    .fillMaxWidth()
+                    .height(2.dp)
                     .background(
-                        Brush.linearGradient(
+                        Brush.horizontalGradient(
                             listOf(
-                                MaterialTheme.colorScheme.primary,
-                                MaterialTheme.colorScheme.secondary
+                                com.example.ui.theme.VipViolet,
+                                com.example.ui.theme.VipMagenta,
+                                com.example.ui.theme.VipGold
                             )
                         )
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "YT",
-                    color = Color.White,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.ExtraBold
-                )
-            }
-            Spacer(Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = appName,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (profile != null) {
+                    )
+            )
+        }
+    }
+}
+
+@Composable
+fun VipSegmentedTabs(
+    tabs: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            tabs.forEachIndexed { index, title ->
+                val selected = index == selectedIndex
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .then(
+                            if (selected) {
+                                Modifier.background(
+                                    Brush.horizontalGradient(
+                                        listOf(
+                                            com.example.ui.theme.VipIndigo,
+                                            com.example.ui.theme.VipViolet,
+                                            com.example.ui.theme.VipMagenta
+                                        )
+                                    )
+                                )
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .clickable { onSelect(index) }
+                        .padding(vertical = 10.dp, horizontal = 8.dp)
+                        .testTag("vip_segment_$index"),
+                    contentAlignment = Alignment.Center
+                ) {
                     Text(
-                        text = "${profile.fullName} · ${profile.memberCode}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = title,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-            }
-
-            if (showCreatePost) {
-                IconButton(
-                    onClick = onCreatePostClick,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("create_post_button")
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.secondary
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Add,
-                            contentDescription = "Create New Post",
-                            tint = Color.White,
-                            modifier = Modifier.padding(6.dp).size(20.dp)
-                        )
-                    }
-                }
-            }
-
-            IconButton(
-                onClick = onSearchClick,
-                modifier = Modifier.minimumInteractiveComponentSize().testTag("global_search_button")
-            ) {
-                Icon(Icons.Filled.Search, contentDescription = "Global Search")
-            }
-
-            IconButton(
-                onClick = onNotificationsClick,
-                modifier = Modifier.minimumInteractiveComponentSize().testTag("notifications_button")
-            ) {
-                BadgedBox(
-                    badge = {
-                        if (unreadNotifications > 0) {
-                            Badge(containerColor = MaterialTheme.colorScheme.secondary) {
-                                Text(
-                                    text = if (unreadNotifications > 99) "99+" else "$unreadNotifications",
-                                    color = Color.White
-                                )
-                            }
-                        }
-                    }
-                ) {
-                    Icon(Icons.Filled.Notifications, contentDescription = "Notifications")
-                }
-            }
-
-            if (showAdminButton) {
-                IconButton(
-                    onClick = onAdminPanelClick,
-                    modifier = Modifier.minimumInteractiveComponentSize().testTag("admin_panel_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.AdminPanelSettings,
-                        contentDescription = "Admin Panel",
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                }
-            }
-
-            if (profile != null) {
-                Spacer(Modifier.width(4.dp))
-                MemberAvatar(
-                    name = profile.fullName,
-                    photoUrl = profile.photoUrl,
-                    size = 34.dp,
-                    modifier = Modifier
-                        .clickable { onAvatarClick() }
-                        .testTag("header_avatar_button")
-                )
             }
         }
     }

@@ -1,10 +1,15 @@
 package com.example
 
+import android.Manifest
+import android.app.Activity
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -93,26 +98,44 @@ import com.example.ui.viewmodel.WorkViewModel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
+import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.RocketLaunch
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.RocketLaunch
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import com.example.notifications.BroadcastNotificationManager
+import com.example.ui.theme.StatusSuccess
+import com.example.ui.theme.VipCyan
+import com.example.ui.theme.VipMagenta
+import com.example.ui.theme.VipViolet
+import kotlinx.coroutines.delay
+
 private data class MainTabItem(
     val index: Int,
     val label: String,
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector,
+    val accentColor: Color,
     val testTag: String
 )
 
 private val MAIN_TABS = listOf(
-    MainTabItem(0, "Home", Icons.Filled.Home, Icons.Outlined.Home, "nav_home"),
-    MainTabItem(1, "Community", Icons.Filled.Forum, Icons.Outlined.Forum, "nav_community"),
-    MainTabItem(2, "Work", Icons.Filled.Work, Icons.Outlined.WorkOutline, "nav_work"),
-    MainTabItem(3, "Wallet", Icons.Filled.AccountBalanceWallet, Icons.Outlined.AccountBalanceWallet, "nav_wallet")
+    MainTabItem(0, "Tasks", Icons.Filled.RocketLaunch, Icons.Outlined.RocketLaunch, VipViolet, "nav_work"),
+    MainTabItem(1, "Feed", Icons.Filled.Explore, Icons.Outlined.Explore, VipMagenta, "nav_home"),
+    MainTabItem(2, "Chat", Icons.Filled.Forum, Icons.Outlined.Forum, VipCyan, "nav_community"),
+    MainTabItem(3, "Wallet", Icons.Filled.AccountBalanceWallet, Icons.Outlined.AccountBalanceWallet, StatusSuccess, "nav_wallet")
 )
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val container = AppContainer(applicationContext)
+        BroadcastNotificationManager.ensureNotificationChannel(applicationContext)
+        BroadcastNotificationManager.schedulePeriodicBackgroundSync(applicationContext)
+        val container = AppContainer.getInstance(applicationContext)
         setContent {
             YutustoreConnectRoot(container = container)
         }
@@ -121,6 +144,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun YutustoreConnectRoot(container: AppContainer) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val session by container.sessionStore.sessionFlow.collectAsStateWithLifecycle()
     val isSessionLoaded by container.sessionStore.isLoaded.collectAsStateWithLifecycle()
@@ -128,6 +152,26 @@ private fun YutustoreConnectRoot(container: AppContainer) {
         .collectAsStateWithLifecycle(initialValue = null)
     val darkTheme = darkOverride ?: isSystemInDarkTheme()
     var showSplash by rememberSaveable { mutableStateOf(true) }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
+
+    LaunchedEffect(showSplash) {
+        if (!showSplash && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (!BroadcastNotificationManager.canPostNotifications(context)) {
+                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    // Live public Broadcast watcher — delivers Admin Push Notifications to EVERY installed device
+    LaunchedEffect(Unit) {
+        while (true) {
+            BroadcastNotificationManager.fetchAndDeliverPublicBroadcasts(context.applicationContext)
+            delay(12_000L)
+        }
+    }
 
     LaunchedEffect(isSessionLoaded) {
         if (isSessionLoaded && container.sessionStore.currentSession() != null) {
@@ -364,7 +408,17 @@ private fun ActiveWorkspaceShell(
     } else {
         ((myConvState as? UiState.Success)?.data?.unreadByMember ?: 0L).toInt()
     }
+    val context = LocalContext.current
     val unreadNotificationsCount = notifications.count { !it.read }
+
+    LaunchedEffect(notifications, isAdminSession) {
+        if (!isAdminSession && notifications.isNotEmpty()) {
+            BroadcastNotificationManager.deliverPersonalNotificationsIfNew(
+                context.applicationContext,
+                notifications
+            )
+        }
+    }
 
     if (isAdminSession) {
         if (showAdminInbox) {
@@ -407,6 +461,9 @@ private fun ActiveWorkspaceShell(
                 }
             }
         } else {
+            BackHandler {
+                (context as? Activity)?.moveTaskToBack(true)
+            }
             Scaffold(
                 snackbarHost = { SnackbarHost(snackbarHostState) },
                 contentWindowInsets = WindowInsets(0, 0, 0, 0)
@@ -442,6 +499,13 @@ private fun ActiveWorkspaceShell(
             }
         }
     } else {
+        BackHandler {
+            if (selectedTab != 0) {
+                selectedTab = 0
+            } else {
+                (context as? Activity)?.moveTaskToBack(true)
+            }
+        }
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val isExpandedWidth = maxWidth >= 600.dp
 
@@ -452,7 +516,7 @@ private fun ActiveWorkspaceShell(
                         appName = settings.appName,
                         profile = profile,
                         unreadNotifications = unreadNotificationsCount,
-                        showCreatePost = selectedTab == 0 && profile.canPost && settings.allowPosting,
+                        showCreatePost = selectedTab == 1 && profile.canPost && settings.allowPosting,
                         showAdminButton = false,
                         onCreatePostClick = { showCreatePostSheet = true },
                         onSearchClick = { showSearchSheet = true },
@@ -463,36 +527,57 @@ private fun ActiveWorkspaceShell(
                 },
                 bottomBar = {
                     if (!isExpandedWidth) {
-                        NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                            MAIN_TABS.forEach { tab ->
-                                val selected = selectedTab == tab.index
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = { selectedTab = tab.index },
-                                    icon = {
-                                        if (tab.index == 1 && unreadMessagesCount > 0) {
-                                            BadgedBox(
-                                                badge = {
-                                                    Badge(containerColor = MaterialTheme.colorScheme.secondary) {
-                                                        Text("$unreadMessagesCount", color = Color.White)
+                        Column {
+                            HorizontalDivider(
+                                thickness = 0.8.dp,
+                                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                            )
+                            NavigationBar(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                tonalElevation = 0.dp
+                            ) {
+                                MAIN_TABS.forEach { tab ->
+                                    val selected = selectedTab == tab.index
+                                    NavigationBarItem(
+                                        selected = selected,
+                                        onClick = { selectedTab = tab.index },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = tab.accentColor,
+                                            selectedTextColor = tab.accentColor,
+                                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            indicatorColor = tab.accentColor.copy(alpha = 0.14f)
+                                        ),
+                                        icon = {
+                                            if (tab.index == 2 && unreadMessagesCount > 0) {
+                                                BadgedBox(
+                                                    badge = {
+                                                        Badge(containerColor = VipMagenta) {
+                                                            Text("$unreadMessagesCount", color = Color.White)
+                                                        }
                                                     }
+                                                ) {
+                                                    Icon(
+                                                        if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                        contentDescription = tab.label
+                                                    )
                                                 }
-                                            ) {
+                                            } else {
                                                 Icon(
                                                     if (selected) tab.selectedIcon else tab.unselectedIcon,
                                                     contentDescription = tab.label
                                                 )
                                             }
-                                        } else {
-                                            Icon(
-                                                if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                                contentDescription = tab.label
+                                        },
+                                        label = {
+                                            Text(
+                                                tab.label,
+                                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium
                                             )
-                                        }
-                                    },
-                                    label = { Text(tab.label) },
-                                    modifier = Modifier.testTag(tab.testTag)
-                                )
+                                        },
+                                        modifier = Modifier.testTag(tab.testTag)
+                                    )
+                                }
                             }
                         }
                     }
@@ -510,7 +595,7 @@ private fun ActiveWorkspaceShell(
                                     selected = selected,
                                     onClick = { selectedTab = tab.index },
                                     icon = {
-                                        if (tab.index == 1 && unreadMessagesCount > 0) {
+                                        if (tab.index == 2 && unreadMessagesCount > 0) {
                                             BadgedBox(
                                                 badge = {
                                                     Badge(containerColor = MaterialTheme.colorScheme.secondary) {
@@ -539,7 +624,16 @@ private fun ActiveWorkspaceShell(
 
                     Box(modifier = Modifier.weight(1f).fillMaxSize()) {
                         when (selectedTab) {
-                            0 -> HomeScreen(
+                            0 -> WorkScreen(
+                                profile = profile,
+                                settings = settings,
+                                workViewModel = workViewModel,
+                                walletViewModel = walletViewModel,
+                                onOpenWallet = { selectedTab = 3 },
+                                onOpenSupport = { showSupportSheet = true },
+                                onShowToast = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+                            )
+                            1 -> HomeScreen(
                                 profile = profile,
                                 isAdminSession = false,
                                 settings = settings,
@@ -551,7 +645,7 @@ private fun ActiveWorkspaceShell(
                                 onOpenAdminPanel = {},
                                 onShowToast = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
                             )
-                            1 -> CommunityScreen(
+                            2 -> CommunityScreen(
                                 profile = profile,
                                 isAdminSession = false,
                                 allMembers = allMembers,
@@ -559,14 +653,6 @@ private fun ActiveWorkspaceShell(
                                 isExpandedWidth = isExpandedWidth,
                                 initialTargetMemberUid = chatTargetMemberUid,
                                 onConsumeInitialTarget = { chatTargetMemberUid = null }
-                            )
-                            2 -> WorkScreen(
-                                profile = profile,
-                                workViewModel = workViewModel,
-                                walletViewModel = walletViewModel,
-                                onOpenWallet = { selectedTab = 3 },
-                                onOpenSupport = { showSupportSheet = true },
-                                onShowToast = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
                             )
                             else -> WalletProfileScreen(
                                 profile = profile,

@@ -1,0 +1,14 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Classic Telegram #229ED9 Circle -->
+    <path
+        android:fillColor="#229ED9"
+        android:pathData="M12,1C5.925,1 1,5.925 1,12C1,18.075 5.925,23 12,23C18.075,23 23,18.075 23,12C23,5.925 18.075,1 12,1Z" />
+    <!-- Iconic White Paper Plane -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M17.42,7.38L15.46,16.65C15.31,17.31 14.92,17.47 14.37,17.16L11.37,14.95L9.92,16.34C9.76,16.5 9.62,16.64 9.31,16.64L9.53,13.59L15.08,8.57C15.32,8.36 15.03,8.24 14.71,8.45L7.85,12.77L4.89,11.84C4.25,11.64 4.24,11.2 5.02,10.89L16.58,6.44C17.11,6.24 17.58,6.57 17.42,7.38Z" />
+</vector>

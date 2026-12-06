@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_launcher_yteem_art_1796438759067"
+        android:drawable="@drawable/yteem_brand_logo"
         android:gravity="center" />
 </layer-list>

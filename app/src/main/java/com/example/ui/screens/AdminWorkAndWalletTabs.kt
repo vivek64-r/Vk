@@ -61,6 +61,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -96,13 +98,21 @@ import com.example.ui.components.MemberAvatar
 import com.example.ui.components.MemberCodeBadge
 import com.example.ui.components.SectionCard
 import com.example.ui.components.StatusPill
+import com.example.ui.components.VipSegmentedTabs
 import com.example.ui.components.formatDeadlineCountdown
 import com.example.ui.components.formatTimestamp
+import com.example.ui.theme.BluePrimary
 import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.OrangeAccent
 import com.example.ui.theme.StatusError
 import com.example.ui.theme.StatusInfo
 import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.StatusWarning
+import com.example.ui.theme.VipGold
+import com.example.ui.theme.VipGoldBright
+import com.example.ui.theme.VipMagenta
+import com.example.ui.theme.VipObsidian
+import com.example.ui.theme.VipObsidianMid
 import com.example.ui.viewmodel.WalletViewModel
 import com.example.ui.viewmodel.WorkViewModel
 import com.example.data.model.AppTimestamp
@@ -142,86 +152,47 @@ fun AdminWorkControlTab(
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
         Button(
             onClick = { showCreateCampaign = true },
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp)
+            shape = RoundedCornerShape(16.dp),
+            contentPadding = PaddingValues(0.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(Brush.horizontalGradient(listOf(BluePrimary, VipMagenta, OrangeAccent)))
         ) {
-            Icon(Icons.Filled.AddTask, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Create Creator Task (YouTube / IG / FB)")
-        }
-
-        Spacer(Modifier.height(8.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            OutlinedButton(
-                onClick = { onQuickAssignForMember(null) },
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(14.dp)
-            ) {
-                Icon(Icons.Filled.AddTask, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Assign Work")
-            }
-            OutlinedButton(
-                onClick = { showCreateTarget = true },
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(14.dp)
-            ) {
-                Icon(Icons.Filled.TrackChanges, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Set Target")
-            }
+            Icon(Icons.Filled.AddTask, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "Create Creator Task (YouTube · IG · FB)",
+                color = Color.White,
+                fontWeight = FontWeight.ExtraBold
+            )
         }
 
         Spacer(Modifier.height(10.dp))
 
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            FilterChip(
-                selected = subMode == "CAMPAIGNS",
-                onClick = { subMode = "CAMPAIGNS" },
-                label = { Text("Creator Tasks (${campaigns.size})") }
-            )
-            FilterChip(
-                selected = subMode == "SUBMISSIONS",
-                onClick = { subMode = "SUBMISSIONS" },
-                label = {
-                    Text(if (pendingSubmissionsCount > 0) "Link Reviews ($pendingSubmissionsCount!)" else "Link Reviews (${submissions.size})")
+        val normalizedSub = if (subMode in listOf("CAMPAIGNS", "SUBMISSIONS", "REPORTS")) subMode else "CAMPAIGNS"
+        val workTabs = listOf(
+            "Campaigns (${campaigns.size})",
+            if (pendingSubmissionsCount > 0) "Reviews ($pendingSubmissionsCount!)" else "Reviews (${submissions.size})",
+            "Reports"
+        )
+        VipSegmentedTabs(
+            tabs = workTabs,
+            selectedIndex = when (normalizedSub) {
+                "SUBMISSIONS" -> 1
+                "REPORTS" -> 2
+                else -> 0
+            },
+            onSelect = { idx ->
+                subMode = when (idx) {
+                    1 -> "SUBMISSIONS"
+                    2 -> "REPORTS"
+                    else -> "CAMPAIGNS"
                 }
-            )
-            FilterChip(
-                selected = subMode == "REPORTS",
-                onClick = { subMode = "REPORTS" },
-                label = { Text("Reports") }
-            )
-            FilterChip(
-                selected = subMode == "BY_MEMBER",
-                onClick = { subMode = "BY_MEMBER" },
-                label = { Text("By Member (${members.size})") }
-            )
-            FilterChip(
-                selected = subMode == "TASKS",
-                onClick = { subMode = "TASKS" },
-                label = {
-                    Text(if (submittedCount > 0) "Task Queue ($submittedCount Check)" else "Task Queue (${tasks.size})")
-                }
-            )
-            FilterChip(
-                selected = subMode == "CREATORS",
-                onClick = { subMode = "CREATORS" },
-                label = { Text("Creators (${creators.size})") }
-            )
-            FilterChip(
-                selected = subMode == "TARGETS",
-                onClick = { subMode = "TARGETS" },
-                label = { Text("Targets (${targets.size})") }
-            )
-        }
+            }
+        )
 
         Spacer(Modifier.height(10.dp))
 
@@ -747,46 +718,47 @@ fun AdminPaymentsCenterTab(
     }
 
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
-        // Luxury Financial Summary Strip
+        // VIP Obsidian & Gold Financial Strip
         Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f))
+            shape = RoundedCornerShape(22.dp),
+            color = Color.Transparent,
+            border = BorderStroke(1.dp, VipGold.copy(alpha = 0.55f)),
+            shadowElevation = 4.dp
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Brush.horizontalGradient(listOf(VipObsidian, VipObsidianMid, BluePrimary)))
+                    .padding(16.dp),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                PayStat("Team Payable", "₹$totalPayable", MaterialTheme.colorScheme.primary)
-                PayStat("Pending (${activeWithdrawals.size})", "₹${activeWithdrawals.sumOf { it.amount }}", StatusWarning)
-                PayStat("Paid Out", "₹$totalPaidOut", StatusSuccess)
+                PayStat("Team Payable", "₹$totalPayable", VipGoldBright)
+                PayStat("Pending (${activeWithdrawals.size})", "₹${activeWithdrawals.sumOf { it.amount }}", Color(0xFFFDE047))
+                PayStat("Paid Out", "₹$totalPaidOut", Color(0xFF4ADE80))
             }
         }
 
         Spacer(Modifier.height(10.dp))
 
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            FilterChip(
-                selected = subMode == "WALLETS",
-                onClick = { subMode = "WALLETS" },
-                label = { Text("Team Wallets & Pay (${combinedMemberWallets.size})") }
-            )
-            FilterChip(
-                selected = subMode == "WITHDRAWALS",
-                onClick = { subMode = "WITHDRAWALS" },
-                label = {
-                    Text(if (activeWithdrawals.isNotEmpty()) "Payout Requests (${activeWithdrawals.size}!)" else "Payout Requests (${withdrawals.size})")
+        VipSegmentedTabs(
+            tabs = listOf(
+                if (activeWithdrawals.isNotEmpty()) "Payouts (${activeWithdrawals.size}!)" else "Payouts",
+                "Wallets (${combinedMemberWallets.size})",
+                "Ledger"
+            ),
+            selectedIndex = when (subMode) {
+                "WITHDRAWALS" -> 0
+                "LEDGER" -> 2
+                else -> 1
+            },
+            onSelect = { idx ->
+                subMode = when (idx) {
+                    0 -> "WITHDRAWALS"
+                    2 -> "LEDGER"
+                    else -> "WALLETS"
                 }
-            )
-            FilterChip(
-                selected = subMode == "LEDGER",
-                onClick = { subMode = "LEDGER" },
-                label = { Text("Team Ledger (${transactions.size})") }
-            )
-        }
+            }
+        )
 
         Spacer(Modifier.height(10.dp))
 
@@ -942,6 +914,21 @@ fun AdminPaymentsCenterTab(
                                             }
                                             StatusPill(wd.status, tone)
                                         }
+                                        Spacer(Modifier.height(6.dp))
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                text = wd.adminPayoutDetails(),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontFamily = JetBrainsMonoFamily,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                            )
+                                        }
                                         if (!wd.paymentRefId.isNullOrBlank()) {
                                             Spacer(Modifier.height(4.dp))
                                             Text("Ref / UTR: ${wd.paymentRefId}", style = MaterialTheme.typography.labelSmall, color = StatusSuccess, fontFamily = JetBrainsMonoFamily)
@@ -1066,8 +1053,8 @@ fun AdminPaymentsCenterTab(
 @Composable
 private fun PayStat(label: String, value: String, color: Color) {
     Column {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.titleMedium, fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold, color = color)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.78f))
+        Text(value, style = MaterialTheme.typography.titleMedium, fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.ExtraBold, color = color)
     }
 }
 
@@ -1349,6 +1336,20 @@ fun AdminProcessWithdrawalDialog(
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("${withdrawal.memberName} (${withdrawal.memberCode})", style = MaterialTheme.typography.titleSmall)
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = withdrawal.adminPayoutDetails(),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontFamily = JetBrainsMonoFamily,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                    )
+                }
                 Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(
                         WithdrawalStatus.APPROVED,

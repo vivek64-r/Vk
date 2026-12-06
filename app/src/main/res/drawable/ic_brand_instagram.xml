@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="32dp"
+    android:height="32dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <!-- Authentic Instagram rounded gradient square -->
+    <path android:pathData="M14,4h20c5.52,0 10,4.48 10,10v20c0,5.52 -4.48,10 -10,10H14C8.48,44 4,39.52 4,34V14C4,8.48 8.48,4 14,4z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="8"
+                android:startY="42"
+                android:endX="42"
+                android:endY="6">
+                <item android:offset="0.0" android:color="#FFFD5949" />
+                <item android:offset="0.18" android:color="#FFFFDC80" />
+                <item android:offset="0.45" android:color="#FFF56040" />
+                <item android:offset="0.72" android:color="#FFE1306C" />
+                <item android:offset="1.0" android:color="#FF833AB4" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- White inner camera outline -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="3.2"
+        android:pathData="M17.5,11h13c3.59,0 6.5,2.91 6.5,6.5v13c0,3.59 -2.91,6.5 -6.5,6.5h-13c-3.59,0 -6.5,-2.91 -6.5,-6.5v-13C11,13.91 13.91,11 17.5,11z" />
+    <!-- White center lens ring -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="3.2"
+        android:pathData="M24,17.2a6.8,6.8 0 1,0 0,13.6a6.8,6.8 0 1,0 0,-13.6z" />
+    <!-- Top-right flash dot -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M31.6,14.8a1.9,1.9 0 1,0 0,3.8a1.9,1.9 0 1,0 0,-3.8z" />
+</vector>

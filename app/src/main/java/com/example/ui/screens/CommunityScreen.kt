@@ -64,14 +64,19 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
 import com.example.data.model.AttachmentType
 import com.example.data.model.Conversation
 import com.example.data.model.DirectMessage
@@ -85,6 +90,7 @@ import com.example.ui.components.MemberAvatar
 import com.example.ui.components.MemberCodeBadge
 import com.example.ui.components.formatRelativeTime
 import com.example.ui.components.formatTimestamp
+import com.example.ui.theme.VipGold
 import com.example.ui.viewmodel.CommunityViewModel
 import com.example.ui.viewmodel.UiState
 import kotlinx.coroutines.launch
@@ -383,8 +389,6 @@ private fun PrivateChatThreadPane(
     val listState = rememberLazyListState()
 
     var messageText by remember { mutableStateOf("") }
-    var searchQuery by remember { mutableStateOf("") }
-    var showSearchBar by remember { mutableStateOf(false) }
     var attachType by remember { mutableStateOf(AttachmentType.NONE) }
     var attachName by remember { mutableStateOf<String?>(null) }
     var attachData by remember { mutableStateOf<String?>(null) }
@@ -428,49 +432,68 @@ private fun PrivateChatThreadPane(
     Column(modifier = Modifier.fillMaxSize()) {
         Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    if (showBack) {
-                        IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to Inbox")
-                        }
-                    }
-                    MemberAvatar(
-                        name = if (isAdminViewer) targetMemberName else "yteem Support",
-                        photoUrl = if (isAdminViewer) targetMemberPhoto else null,
-                        size = 38.dp
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (!isAdminViewer) {
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier.align(Alignment.Center)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color.White,
+                                border = BorderStroke(1.dp, VipGold.copy(alpha = 0.7f)),
+                                shadowElevation = 2.dp,
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.yteem_brand_logo),
+                                    contentDescription = "YTEEM logo",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize().padding(3.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(10.dp))
                             Text(
-                                text = if (isAdminViewer) targetMemberName else "yteem Support Desk",
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            if (isAdminViewer) MemberCodeBadge(targetMemberCode)
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(12.dp), tint = MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = if (isAdminViewer) "Private 1:1 Direct Messaging" else "Private 1:1 Support Channel",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = "YTEEM help/advise",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
-                    IconButton(onClick = { showSearchBar = !showSearchBar }, modifier = Modifier.minimumInteractiveComponentSize()) {
-                        Icon(Icons.Filled.Search, contentDescription = "Search messages")
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        if (showBack) {
+                            IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to Inbox")
+                            }
+                        }
+                        MemberAvatar(
+                            name = targetMemberName,
+                            photoUrl = targetMemberPhoto,
+                            size = 38.dp
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = targetMemberName,
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                MemberCodeBadge(targetMemberCode)
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(12.dp), tint = MaterialTheme.colorScheme.primary)
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "Direct Chat",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                     }
-                }
-                if (showSearchBar) {
-                    Spacer(Modifier.height(6.dp))
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        label = { Text("Search messages...") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
                 }
             }
         }
@@ -501,17 +524,43 @@ private fun PrivateChatThreadPane(
                 }
                 is UiState.Error -> EmptyStateView("Unable to load messages", messagesState.message)
                 is UiState.Success -> {
-                    val displayed = remember(messages, searchQuery) {
-                        val q = searchQuery.trim().lowercase()
-                        if (q.isBlank()) messages
-                        else messages.filter { it.text.lowercase().contains(q) || (it.attachmentName?.lowercase()?.contains(q) == true) }
-                    }
+                    val displayed = messages
                     if (displayed.isEmpty()) {
-                        EmptyStateView(
-                            "No messages yet",
-                            if (isAdminViewer) "Send a private message, photo, or document to $targetMemberName."
-                            else "Message yteem Support privately here. Only you and the support team can see this chat."
-                        )
+                        if (!isAdminViewer) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.padding(24.dp)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(26.dp),
+                                        color = Color.White,
+                                        border = BorderStroke(1.8.dp, VipGold.copy(alpha = 0.75f)),
+                                        shadowElevation = 6.dp,
+                                        modifier = Modifier.size(96.dp)
+                                    ) {
+                                        Image(
+                                            painter = painterResource(id = R.drawable.yteem_brand_logo),
+                                            contentDescription = "YTEEM logo",
+                                            contentScale = ContentScale.Fit,
+                                            modifier = Modifier.fillMaxSize().padding(10.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = "YTEEM help/advise",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        } else {
+                            EmptyStateView(
+                                "No messages yet",
+                                "Message $targetMemberName here."
+                            )
+                        }
                     } else {
                         LazyColumn(
                             state = listState,

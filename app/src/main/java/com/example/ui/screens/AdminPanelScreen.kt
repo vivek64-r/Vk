@@ -73,9 +73,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import com.example.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -109,24 +123,32 @@ import com.example.ui.components.MemberCodeBadge
 import com.example.ui.components.MetricTile
 import com.example.ui.components.SectionCard
 import com.example.ui.components.StatusPill
+import com.example.ui.components.VipSegmentedTabs
 import com.example.ui.components.formatTimestamp
+import com.example.ui.theme.BluePrimary
 import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.OrangeAccent
 import com.example.ui.theme.StatusError
 import com.example.ui.theme.StatusInfo
 import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.StatusWarning
+import com.example.ui.theme.VipGold
+import com.example.ui.theme.VipGoldBright
+import com.example.ui.theme.VipMagenta
+import com.example.ui.theme.VipObsidian
+import com.example.ui.theme.VipObsidianMid
 import com.example.ui.viewmodel.AdminViewModel
 import com.example.ui.viewmodel.HomeFeedViewModel
 import com.example.ui.viewmodel.UiState
 import com.example.ui.viewmodel.WalletViewModel
 import com.example.ui.viewmodel.WorkViewModel
 
-private enum class AdminTab(val label: String) {
-    OVERVIEW("Overview"),
-    MEMBERS("Members"),
-    WORK("Work & Tasks"),
-    PAYMENTS("Payments"),
-    SYSTEM("System & Desk")
+private enum class AdminTab(val label: String, val icon: ImageVector) {
+    OVERVIEW("Home", Icons.Filled.Dashboard),
+    WORK("Tasks", Icons.Filled.TaskAlt),
+    NOTIFY("Notify", Icons.Filled.NotificationsActive),
+    PAYMENTS("Payouts", Icons.Filled.Payments),
+    USERS("Users", Icons.Filled.Groups)
 }
 
 @Composable
@@ -150,6 +172,8 @@ fun AdminPanelScreen(
     val membersState by adminViewModel.allMembers.collectAsStateWithLifecycle()
     val reportsState by adminViewModel.postReports.collectAsStateWithLifecycle()
     val auditState by adminViewModel.auditLogs.collectAsStateWithLifecycle()
+    val broadcastsState by adminViewModel.broadcasts.collectAsStateWithLifecycle()
+    val isSendingBroadcast by adminViewModel.isSendingBroadcast.collectAsStateWithLifecycle()
     val postsState by feedViewModel.posts.collectAsStateWithLifecycle()
     val campaignsState by workViewModel.campaigns.collectAsStateWithLifecycle()
     val submissionsState by workViewModel.submissions.collectAsStateWithLifecycle()
@@ -163,6 +187,7 @@ fun AdminPanelScreen(
     val members = (membersState as? UiState.Success)?.data ?: emptyList()
     val reports = (reportsState as? UiState.Success)?.data ?: emptyList()
     val auditLogs = (auditState as? UiState.Success)?.data ?: emptyList()
+    val broadcasts = (broadcastsState as? UiState.Success)?.data ?: emptyList()
     val posts = (postsState as? UiState.Success)?.data ?: emptyList()
     val campaigns = (campaignsState as? UiState.Success)?.data ?: emptyList()
     val submissions = (submissionsState as? UiState.Success)?.data ?: emptyList()
@@ -177,8 +202,8 @@ fun AdminPanelScreen(
     var memberFilterSeed by remember { mutableStateOf("ALL") }
     var workModeSeed by remember { mutableStateOf("CAMPAIGNS") }
     var workTaskFilterSeed by remember { mutableStateOf("ALL") }
-    var paymentModeSeed by remember { mutableStateOf("WALLETS") }
-    var systemModeSeed by remember { mutableStateOf("SUPPORT") }
+    var paymentModeSeed by remember { mutableStateOf("WITHDRAWALS") }
+    var usersSubSeed by remember { mutableStateOf("MEMBERS") }
 
     // Shared 360° Inspector & Quick-Action Modals
     var inspectingMember by remember { mutableStateOf<UserProfile?>(null) }
@@ -189,108 +214,181 @@ fun AdminPanelScreen(
     var previewImage by remember { mutableStateOf<String?>(null) }
 
     val pendingMembersCount = members.count { it.statusEnum == MemberStatus.PENDING }
-    val submittedTasksCount = tasks.count { it.statusEnum == TaskStatus.SUBMITTED } +
-        submissions.count { it.statusEnum == SubmissionStatus.PENDING }
+    val pendingSubmissionsCount = submissions.count { it.statusEnum == SubmissionStatus.PENDING }
+    val submittedTasksCount = tasks.count { it.statusEnum == TaskStatus.SUBMITTED } + pendingSubmissionsCount
     val activeWithdrawalsCount = withdrawals.count {
         it.statusEnum in listOf(WithdrawalStatus.PENDING, WithdrawalStatus.APPROVED, WithdrawalStatus.PROCESSING)
     }
     val openDeskCount = reports.count { it.status == ReportStatus.OPEN.name } +
         supportTickets.count { it.statusEnum != TicketStatus.RESOLVED }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 1.dp) {
-            Column(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer
-                    ) {
-                        Icon(
-                            Icons.Filled.AdminPanelSettings,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(8.dp).size(22.dp)
-                        )
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Admin Command Center", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        Text(
-                            "${adminActor.fullName} · ${adminActor.memberCode} · Dedicated Admin Portal",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    IconButton(onClick = onOpenInbox, modifier = Modifier.minimumInteractiveComponentSize().testTag("admin_inbox_button")) {
-                        BadgedBox(
-                            badge = {
-                                if (unreadInboxCount > 0) {
-                                    Badge(containerColor = MaterialTheme.colorScheme.secondary) {
-                                        Text("$unreadInboxCount", color = Color.White)
-                                    }
-                                }
-                            }
-                        ) {
-                            Icon(Icons.Filled.Forum, contentDescription = "Member Inbox")
-                        }
-                    }
-                    IconButton(onClick = onLockOrLogout, modifier = Modifier.minimumInteractiveComponentSize().testTag("admin_logout_button")) {
-                        Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Switch Account / Logout")
-                    }
-                }
-
-                Row(
+    Scaffold(
+        topBar = {
+            Surface(color = Color.Transparent, shadowElevation = 4.dp) {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .background(Brush.horizontalGradient(listOf(VipObsidian, VipObsidianMid, BluePrimary)))
+                        .statusBarsPadding()
                 ) {
-                    AdminTab.entries.forEach { tab ->
-                        val countHint = when (tab) {
-                            AdminTab.MEMBERS -> if (pendingMembersCount > 0) " ($pendingMembersCount!)" else ""
-                            AdminTab.WORK -> if (submittedTasksCount > 0) " ($submittedTasksCount!)" else ""
-                            AdminTab.PAYMENTS -> if (activeWithdrawalsCount > 0) " ($activeWithdrawalsCount!)" else ""
-                            AdminTab.SYSTEM -> if (openDeskCount > 0) " ($openDeskCount)" else ""
-                            else -> ""
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color.White,
+                            border = BorderStroke(1.2.dp, VipGoldBright.copy(alpha = 0.8f)),
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.yteem_brand_logo),
+                                contentDescription = "yteem logo",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize().padding(3.dp)
+                            )
                         }
-                        FilterChip(
-                            selected = activeTab == tab,
-                            onClick = { activeTab = tab },
-                            label = { Text("${tab.label}$countHint") },
-                            modifier = Modifier.testTag("admin_tab_${tab.name.lowercase()}")
-                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    "yteem VIP Admin",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color.White
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(99.dp),
+                                    color = VipGold.copy(alpha = 0.24f),
+                                    border = BorderStroke(1.dp, VipGoldBright.copy(alpha = 0.65f))
+                                ) {
+                                    Text(
+                                        "PRO",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = VipGoldBright,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                "${adminActor.fullName} · ${adminActor.memberCode}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.78f)
+                            )
+                        }
+                        IconButton(
+                            onClick = onOpenInbox,
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("admin_inbox_button")
+                        ) {
+                            BadgedBox(
+                                badge = {
+                                    if (unreadInboxCount > 0) {
+                                        Badge(containerColor = OrangeAccent) {
+                                            Text("$unreadInboxCount", color = Color.White)
+                                        }
+                                    }
+                                }
+                            ) {
+                                Icon(Icons.Filled.Forum, contentDescription = "Member Inbox", tint = Color.White)
+                            }
+                        }
+                        IconButton(
+                            onClick = onLockOrLogout,
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("admin_logout_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Logout", tint = VipGoldBright)
+                        }
                     }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp)
+                            .background(Brush.horizontalGradient(listOf(VipGold, VipMagenta, OrangeAccent)))
+                    )
+                }
+            }
+        },
+        bottomBar = {
+            NavigationBar(
+                containerColor = MaterialTheme.colorScheme.surface,
+                tonalElevation = 8.dp
+            ) {
+                AdminTab.entries.forEach { tab ->
+                    val badgeCount = when (tab) {
+                        AdminTab.WORK -> submittedTasksCount
+                        AdminTab.PAYMENTS -> activeWithdrawalsCount
+                        AdminTab.USERS -> pendingMembersCount + openDeskCount
+                        else -> 0
+                    }
+                    NavigationBarItem(
+                        selected = activeTab == tab,
+                        onClick = { activeTab = tab },
+                        icon = {
+                            BadgedBox(
+                                badge = {
+                                    if (badgeCount > 0) {
+                                        Badge(containerColor = OrangeAccent) {
+                                            Text(if (badgeCount > 99) "99+" else "$badgeCount", color = Color.White)
+                                        }
+                                    }
+                                }
+                            ) {
+                                Icon(tab.icon, contentDescription = tab.label)
+                            }
+                        },
+                        label = {
+                            Text(
+                                tab.label,
+                                fontWeight = if (activeTab == tab) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1
+                            )
+                        },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                            indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                        ),
+                        modifier = Modifier.testTag("admin_tab_${tab.name.lowercase()}")
+                    )
                 }
             }
         }
-
-        Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentAlignment = Alignment.TopCenter
+        ) {
             Box(modifier = Modifier.widthIn(max = 860.dp).fillMaxSize()) {
                 AnimatedContent(
                     targetState = activeTab,
-                    transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(150)) },
+                    transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
                     label = "admin_main_tabs"
                 ) { tab ->
                     when (tab) {
                         AdminTab.OVERVIEW -> AdminOverviewTab(
                             members = members,
+                            campaignsCount = campaigns.count { it.enabled },
+                            pendingSubmissionsCount = pendingSubmissionsCount,
                             tasks = tasks,
                             targets = targets,
                             wallets = wallets,
                             withdrawals = withdrawals,
                             reports = reports,
                             supportTickets = supportTickets,
+                            onJumpToNotify = { activeTab = AdminTab.NOTIFY },
                             onJumpToPendingMembers = {
                                 memberFilterSeed = "PENDING"
-                                activeTab = AdminTab.MEMBERS
+                                usersSubSeed = "MEMBERS"
+                                activeTab = AdminTab.USERS
                             },
                             onJumpToReviewTasks = {
-                                workModeSeed = "TASKS"
-                                workTaskFilterSeed = "SUBMITTED"
+                                workModeSeed = "SUBMISSIONS"
                                 activeTab = AdminTab.WORK
                             },
                             onJumpToPayouts = {
@@ -298,21 +396,10 @@ fun AdminPanelScreen(
                                 activeTab = AdminTab.PAYMENTS
                             },
                             onJumpToDesk = {
-                                systemModeSeed = "SUPPORT"
-                                activeTab = AdminTab.SYSTEM
+                                usersSubSeed = "SUPPORT"
+                                activeTab = AdminTab.USERS
                             },
                             onInspectMember = { inspectingMember = it }
-                        )
-
-                        AdminTab.MEMBERS -> AdminMembersTab(
-                            members = members,
-                            wallets = wallets,
-                            tasks = tasks,
-                            initialFilter = memberFilterSeed,
-                            onInspectMember = { inspectingMember = it },
-                            onQuickPay = { m, w -> quickPayTarget = m to w },
-                            onQuickAssign = { m -> showAssignDialogFor = true to m },
-                            onMessageMember = onMessageMember
                         )
 
                         AdminTab.WORK -> AdminWorkControlTab(
@@ -331,6 +418,16 @@ fun AdminPanelScreen(
                             onShowToast = onShowToast
                         )
 
+                        AdminTab.NOTIFY -> AdminBroadcastTab(
+                            broadcasts = broadcasts,
+                            isSending = isSendingBroadcast,
+                            memberCount = members.size,
+                            onSendBroadcast = { title, body, priority, onDone ->
+                                adminViewModel.sendBroadcast(title, body, priority, onDone)
+                            },
+                            onDeleteBroadcast = { b -> adminViewModel.deleteBroadcast(b.id) }
+                        )
+
                         AdminTab.PAYMENTS -> AdminPaymentsCenterTab(
                             adminActor = adminActor,
                             members = members,
@@ -343,18 +440,25 @@ fun AdminPanelScreen(
                             onShowToast = onShowToast
                         )
 
-                        AdminTab.SYSTEM -> AdminSystemAndDeskTab(
+                        AdminTab.USERS -> AdminUsersAndSettingsHub(
                             adminActor = adminActor,
                             currentAdminIdentifier = currentAdminIdentifier,
                             settings = settings,
                             members = members,
+                            wallets = wallets,
+                            tasks = tasks,
                             posts = posts,
                             reports = reports,
                             supportTickets = supportTickets,
                             auditLogs = auditLogs,
-                            initialSubMode = systemModeSeed,
+                            initialSubMode = usersSubSeed,
+                            memberFilterSeed = memberFilterSeed,
                             adminViewModel = adminViewModel,
                             feedViewModel = feedViewModel,
+                            onInspectMember = { inspectingMember = it },
+                            onQuickPay = { m, w -> quickPayTarget = m to w },
+                            onQuickAssign = { m -> showAssignDialogFor = true to m },
+                            onMessageMember = onMessageMember,
                             onUpdateAdminCredentials = onUpdateAdminCredentials
                         )
                     }
@@ -437,12 +541,15 @@ fun AdminPanelScreen(
 @Composable
 private fun AdminOverviewTab(
     members: List<UserProfile>,
+    campaignsCount: Int,
+    pendingSubmissionsCount: Int,
     tasks: List<WorkTask>,
     targets: List<WorkTarget>,
     wallets: List<Wallet>,
     withdrawals: List<WithdrawalRequest>,
     reports: List<PostReport>,
     supportTickets: List<SupportTicket>,
+    onJumpToNotify: () -> Unit,
     onJumpToPendingMembers: () -> Unit,
     onJumpToReviewTasks: () -> Unit,
     onJumpToPayouts: () -> Unit,
@@ -451,34 +558,86 @@ private fun AdminOverviewTab(
 ) {
     val activeCount = members.count { it.statusEnum == MemberStatus.ACTIVE }
     val pendingMemCount = members.count { it.statusEnum == MemberStatus.PENDING }
-    val submittedTasks = tasks.count { it.statusEnum == TaskStatus.SUBMITTED }
-    val openTasks = tasks.count { it.statusEnum in listOf(TaskStatus.PENDING, TaskStatus.ACCEPTED, TaskStatus.IN_PROGRESS, TaskStatus.PAUSED) }
-    val approvedTasks = tasks.count { it.statusEnum == TaskStatus.APPROVED }
+    val submittedTasks = tasks.count { it.statusEnum == TaskStatus.SUBMITTED } + pendingSubmissionsCount
     val totalPayable = wallets.sumOf { it.availableBalance }
     val pendingWd = withdrawals.filter { it.statusEnum in listOf(WithdrawalStatus.PENDING, WithdrawalStatus.APPROVED, WithdrawalStatus.PROCESSING) }
     val openReports = reports.count { it.status == ReportStatus.OPEN.name }
     val openTickets = supportTickets.count { it.statusEnum != TicketStatus.RESOLVED }
-    val targetAvg = if (targets.isEmpty()) 0 else targets.map { it.percentage }.average().toInt()
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                MetricTile("Team Members", "${members.size} ($activeCount Active)", Icons.Filled.Groups, MaterialTheme.colorScheme.primary, Modifier.weight(1f))
-                MetricTile("Work Check / Done", "$submittedTasks / $approvedTasks", Icons.Filled.TaskAlt, StatusSuccess, Modifier.weight(1f))
-            }
-        }
-        item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                MetricTile("Team Payable", "₹$totalPayable", Icons.Filled.AccountBalanceWallet, MaterialTheme.colorScheme.primary, Modifier.weight(1f))
-                MetricTile("Payout Requests", "${pendingWd.size} (₹${pendingWd.sumOf { it.amount }})", Icons.Filled.Payments, StatusWarning, Modifier.weight(1f))
+        item(key = "vip_broadcast_cta") {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = Color.Transparent,
+                border = BorderStroke(1.2.dp, VipGoldBright.copy(alpha = 0.65f)),
+                shadowElevation = 5.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .clickable { onJumpToNotify() }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Brush.horizontalGradient(listOf(BluePrimary, VipMagenta, OrangeAccent)))
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.2f),
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Filled.NotificationsActive,
+                                contentDescription = "Send Push Notification",
+                                tint = VipGoldBright,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Send Push Notification to All Phones",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White
+                        )
+                        Text(
+                            "Broadcast instant mobile alerts to every yteem user",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.9f)
+                        )
+                    }
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = "Open Broadcast Studio",
+                        tint = Color.White
+                    )
+                }
             }
         }
 
         item {
-            Text("Action Center — Needs Your Check", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                MetricTile("Members", "${members.size} ($activeCount Active)", Icons.Filled.Groups, MaterialTheme.colorScheme.primary, Modifier.weight(1f))
+                MetricTile("Live Tasks / Review", "$campaignsCount / $submittedTasks", Icons.Filled.TaskAlt, StatusSuccess, Modifier.weight(1f))
+            }
+        }
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                MetricTile("Wallet Payable", "₹$totalPayable", Icons.Filled.AccountBalanceWallet, VipMagenta, Modifier.weight(1f))
+                MetricTile("Pending Payouts", "${pendingWd.size} (₹${pendingWd.sumOf { it.amount }})", Icons.Filled.Payments, StatusWarning, Modifier.weight(1f))
+            }
+        }
+
+        item {
+            Text("Action Center", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         }
 
         if (pendingMemCount == 0 && submittedTasks == 0 && pendingWd.isEmpty() && openReports == 0 && openTickets == 0) {
@@ -488,9 +647,9 @@ private fun AdminOverviewTab(
                         Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = StatusSuccess, modifier = Modifier.size(24.dp))
                         Spacer(Modifier.width(12.dp))
                         Column {
-                            Text("All queues clear", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text("All queues clear", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                             Text(
-                                "Open tasks running: $openTasks · Avg target progress: $targetAvg%",
+                                "$campaignsCount live campaigns running smoothly across YouTube, IG & FB.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -502,8 +661,8 @@ private fun AdminOverviewTab(
             if (submittedTasks > 0) {
                 item {
                     ActionQueueRow(
-                        title = "$submittedTasks Submitted Work Ready to Verify",
-                        subtitle = "Review proofs and approve rewards",
+                        title = "$submittedTasks Task Links Ready to Verify",
+                        subtitle = "Review submitted links and credit wallet rewards",
                         icon = Icons.Filled.TaskAlt,
                         accent = StatusInfo,
                         onClick = onJumpToReviewTasks
@@ -514,7 +673,7 @@ private fun AdminOverviewTab(
                 item {
                     ActionQueueRow(
                         title = "${pendingWd.size} Pending Payout Requests (₹${pendingWd.sumOf { it.amount }})",
-                        subtitle = "Process and record payment references",
+                        subtitle = "Approve & settle within 5-hour target",
                         icon = Icons.Filled.Payments,
                         accent = StatusWarning,
                         onClick = onJumpToPayouts
@@ -524,8 +683,8 @@ private fun AdminOverviewTab(
             if (pendingMemCount > 0) {
                 item {
                     ActionQueueRow(
-                        title = "$pendingMemCount Member Approval Pending",
-                        subtitle = "Activate or review new registrations",
+                        title = "$pendingMemCount Member Approvals Pending",
+                        subtitle = "Review and activate new members",
                         icon = Icons.Filled.HourglassTop,
                         accent = MaterialTheme.colorScheme.primary,
                         onClick = onJumpToPendingMembers
@@ -535,8 +694,8 @@ private fun AdminOverviewTab(
             if (openReports > 0 || openTickets > 0) {
                 item {
                     ActionQueueRow(
-                        title = "$openTickets Support Tickets · $openReports Post Reports",
-                        subtitle = "Respond to team help requests and moderation",
+                        title = "$openTickets Support Tickets · $openReports Reports",
+                        subtitle = "Reply to member help tickets",
                         icon = Icons.Filled.Campaign,
                         accent = StatusError,
                         onClick = onJumpToDesk
@@ -547,7 +706,7 @@ private fun AdminOverviewTab(
 
         item {
             Spacer(Modifier.height(4.dp))
-            Text("Quick Member Data Inspector (${members.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text("Members Overview (${members.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         }
         items(members.take(12), key = { "ov_${it.uid}" }) { member ->
             val w = wallets.firstOrNull { it.memberUid == member.uid }
@@ -750,49 +909,81 @@ private fun AdminMembersTab(
 }
 
 @Composable
-private fun AdminSystemAndDeskTab(
+private fun AdminUsersAndSettingsHub(
     adminActor: UserProfile,
     currentAdminIdentifier: String,
     settings: AppSettings,
     members: List<UserProfile>,
+    wallets: List<Wallet>,
+    tasks: List<WorkTask>,
     posts: List<SocialPost>,
     reports: List<PostReport>,
     supportTickets: List<SupportTicket>,
     auditLogs: List<AuditLog>,
-    initialSubMode: String = "SUPPORT",
+    initialSubMode: String = "MEMBERS",
+    memberFilterSeed: String = "ALL",
     adminViewModel: AdminViewModel,
     feedViewModel: HomeFeedViewModel,
+    onInspectMember: (UserProfile) -> Unit,
+    onQuickPay: (UserProfile, Wallet) -> Unit,
+    onQuickAssign: (UserProfile) -> Unit,
+    onMessageMember: (String) -> Unit,
     onUpdateAdminCredentials: (newIdentifier: String, newPassword: String, onError: (String) -> Unit, onSuccess: () -> Unit) -> Unit
 ) {
     var subMode by remember(initialSubMode) { mutableStateOf(initialSubMode) }
 
-    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            FilterChip(selected = subMode == "SUPPORT", onClick = { subMode = "SUPPORT" }, label = { Text("Support & News (${supportTickets.size})") })
-            FilterChip(selected = subMode == "MODERATION", onClick = { subMode = "MODERATION" }, label = { Text("Moderation (${reports.size})") })
-            FilterChip(selected = subMode == "SETTINGS", onClick = { subMode = "SETTINGS" }, label = { Text("App Settings & Audit") })
+    Column(modifier = Modifier.fillMaxSize()) {
+        Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+            VipSegmentedTabs(
+                tabs = listOf(
+                    "Members (${members.size})",
+                    "Support (${supportTickets.size})",
+                    "Settings"
+                ),
+                selectedIndex = when (subMode) {
+                    "SUPPORT" -> 1
+                    "SETTINGS" -> 2
+                    else -> 0
+                },
+                onSelect = { idx ->
+                    subMode = when (idx) {
+                        1 -> "SUPPORT"
+                        2 -> "SETTINGS"
+                        else -> "MEMBERS"
+                    }
+                }
+            )
         }
-        Spacer(Modifier.height(10.dp))
 
         AnimatedContent(
             targetState = subMode,
             transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
-            label = "admin_system_submode",
+            label = "admin_users_hub",
             modifier = Modifier.weight(1f)
         ) { mode ->
             when (mode) {
-                "MODERATION" -> AdminModerationTab(reports, posts, adminViewModel, feedViewModel)
-                "SUPPORT" -> AdminSupportAndNewsTab(adminActor, members, supportTickets, adminViewModel)
-                else -> AdminSettingsAndAuditTab(
-                    adminActor = adminActor,
-                    currentAdminIdentifier = currentAdminIdentifier,
-                    settings = settings,
-                    auditLogs = auditLogs,
-                    adminViewModel = adminViewModel,
-                    onUpdateAdminCredentials = onUpdateAdminCredentials
+                "SUPPORT" -> Box(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+                    AdminSupportAndNewsTab(adminActor, members, supportTickets, adminViewModel)
+                }
+                "SETTINGS" -> Box(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+                    AdminSettingsAndAuditTab(
+                        adminActor = adminActor,
+                        currentAdminIdentifier = currentAdminIdentifier,
+                        settings = settings,
+                        auditLogs = auditLogs,
+                        adminViewModel = adminViewModel,
+                        onUpdateAdminCredentials = onUpdateAdminCredentials
+                    )
+                }
+                else -> AdminMembersTab(
+                    members = members,
+                    wallets = wallets,
+                    tasks = tasks,
+                    initialFilter = memberFilterSeed,
+                    onInspectMember = onInspectMember,
+                    onQuickPay = onQuickPay,
+                    onQuickAssign = onQuickAssign,
+                    onMessageMember = onMessageMember
                 )
             }
         }
@@ -984,6 +1175,7 @@ private fun AdminSettingsAndAuditTab(
     var bannerText by remember(settings.announcement) { mutableStateOf(settings.announcement) }
     var minWdStr by remember(settings.minWithdrawalAmount) { mutableStateOf(settings.minWithdrawalAmount.toString()) }
     var replyHoursStr by remember(settings.supportReplyTargetHours) { mutableStateOf(settings.supportReplyTargetHours.toString()) }
+    var telegramUrl by remember(settings.telegramUrl) { mutableStateOf(settings.telegramUrl) }
     var maintenance by remember(settings.maintenanceMode) { mutableStateOf(settings.maintenanceMode) }
     var allowReg by remember(settings.allowRegistration) { mutableStateOf(settings.allowRegistration) }
     var requireApproval by remember(settings.requireAdminApproval) { mutableStateOf(settings.requireAdminApproval) }
@@ -1110,6 +1302,15 @@ private fun AdminSettingsAndAuditTab(
                 Spacer(Modifier.height(6.dp))
                 OutlinedTextField(value = bannerText, onValueChange = { bannerText = it }, label = { Text("Pinned Home Banner Text") }, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = telegramUrl,
+                    onValueChange = { telegramUrl = it },
+                    label = { Text("Telegram Channel Link") },
+                    placeholder = { Text("https://t.me/yourchannel") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = minWdStr,
@@ -1150,6 +1351,7 @@ private fun AdminSettingsAndAuditTab(
                                 allowPosting = allowPost,
                                 minWithdrawalAmount = minWdStr.toLongOrNull() ?: 100L,
                                 supportReplyTargetHours = replyHoursStr.toLongOrNull() ?: 2L,
+                                telegramUrl = telegramUrl.trim().ifBlank { "https://t.me/yteemofficial" },
                                 termsSummary = termsText,
                                 privacySummary = privacyText
                             ),

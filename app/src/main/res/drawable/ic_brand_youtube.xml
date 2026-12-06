@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="32dp"
+    android:height="32dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <!-- Authentic YouTube rounded red play badge -->
+    <path
+        android:fillColor="#FF0000"
+        android:pathData="M43.2,14.8c-0.4,-1.8 -1.8,-3.2 -3.6,-3.6C36.4,10.3 24,10.3 24,10.3s-12.4,0 -15.6,0.9c-1.8,0.4 -3.2,1.8 -3.6,3.6C4,18 4,24 4,24s0,6 0.8,9.2c0.4,1.8 1.8,3.2 3.6,3.6c3.2,0.9 15.6,0.9 15.6,0.9s12.4,0 15.6,-0.9c1.8,-0.4 3.2,-1.8 3.6,-3.6C44,30 44,24 44,24S44,18 43.2,14.8z" />
+    <!-- Iconic white play triangle -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M20,30.2L30.8,24L20,17.8V30.2z" />
+</vector>

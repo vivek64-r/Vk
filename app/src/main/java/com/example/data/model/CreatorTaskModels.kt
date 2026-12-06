@@ -189,6 +189,27 @@ data class TaskCampaign(
         if (isIgStoryChart) InstagramStoryRewardChart.rewardForFollowers(verifiedFollowers) else rewardAmount
 }
 
+const val CLAIM_COUNTDOWN_HOURS = 5L
+const val CLAIM_COUNTDOWN_MS = CLAIM_COUNTDOWN_HOURS * 60L * 60L * 1000L
+
+fun formatCountdownHms(remainingMs: Long): String {
+    val totalSeconds = (remainingMs.coerceAtLeast(0L) + 999L) / 1000L
+    val hours = totalSeconds / 3600L
+    val minutes = (totalSeconds % 3600L) / 60L
+    val seconds = totalSeconds % 60L
+    return String.format("%02d:%02d:%02d", hours, minutes, seconds)
+}
+
+data class SubmissionReceipt(
+    val id: String,
+    val submissionCode: String,
+    val platform: TaskPlatform,
+    val category: TaskCategory,
+    val campaignTitle: String,
+    val calculatedReward: Long,
+    val claimUnlockAtMillis: Long
+)
+
 @Keep
 data class TaskSubmission(
     val id: String = "",
@@ -210,10 +231,25 @@ data class TaskSubmission(
     val rejectionReason: String? = null,
     val reviewedByUid: String? = null,
     val reviewedAt: AppTimestamp? = null,
+    val claimUnlockAt: AppTimestamp? = null,
+    val rewardClaimed: Boolean = false,
+    val rewardClaimedAt: AppTimestamp? = null,
     val createdAt: AppTimestamp? = null,
     val updatedAt: AppTimestamp? = null
 ) {
     val platformEnum: TaskPlatform get() = enumValueOrDefault(platform, TaskPlatform.INSTAGRAM)
     val categoryEnum: TaskCategory get() = enumValueOrDefault(category, TaskCategory.STORY_TASK)
     val statusEnum: SubmissionStatus get() = enumValueOrDefault(status, SubmissionStatus.PENDING)
+
+    /**
+     * Server-timestamp-derived unlock epoch in milliseconds (always submittedAt + 5 hours).
+     * Never resets on refresh, app close, or logout/re-login.
+     */
+    fun effectiveClaimUnlockMillis(): Long {
+        val explicit = claimUnlockAt?.toDate()?.time
+        if (explicit != null && explicit > 0L) return explicit
+        val submitted = createdAt?.toDate()?.time
+        if (submitted != null && submitted > 0L) return submitted + CLAIM_COUNTDOWN_MS
+        return 0L
+    }
 }

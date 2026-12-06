@@ -12,6 +12,7 @@ import com.example.data.model.MemberStatus
 import com.example.data.model.SupportTicket
 import com.example.data.model.TicketStatus
 import com.example.data.model.UserProfile
+import com.example.notifications.BroadcastMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import org.json.JSONArray
@@ -120,9 +121,15 @@ class UserAndSettingsRepository(
                 functionName = "yteem_validate_session",
                 params = JSONObject().put("p_token", existing.token),
                 notifyChange = false
-            )
+            ).trim()
+            if (raw.isEmpty() || !raw.startsWith("{")) {
+                return Result.success(true)
+            }
             val json = JSONObject(raw)
-            val valid = json.optBoolean("valid", false)
+            if (!json.has("valid")) {
+                return Result.success(true)
+            }
+            val valid = json.optBoolean("valid", true)
             if (!valid) {
                 client.sessionStore.clearSession()
                 Result.success(false)
@@ -215,6 +222,20 @@ class UserAndSettingsRepository(
         client.requireUid()
         client.select("yteem_audit_logs", listOf("order" to "created_at.desc", "limit" to "150"))
             .mapObjects { it.toAuditLog() }
+    }
+
+    fun observeBroadcasts(): Flow<List<BroadcastMessage>> = client.observePolling(intervalMs = 6000L) {
+        val arr = client.select("yteem_broadcasts", listOf("order" to "created_at.desc", "limit" to "40"))
+        arr.mapObjects { obj ->
+            BroadcastMessage(
+                id = obj.optString("id", ""),
+                title = obj.optString("title", ""),
+                body = obj.optString("body", ""),
+                priority = obj.optString("priority", "VIP"),
+                createdByUid = obj.optString("created_by_uid", ""),
+                createdAt = AppTimestamp.parseIso(obj.optString("created_at", ""))
+            )
+        }
     }
 
     // --- MEMBER ACTIONS ---
@@ -554,6 +575,7 @@ class UserAndSettingsRepository(
                 put("allow_posting", settings.allowPosting)
                 put("min_withdrawal_amount", settings.minWithdrawalAmount.coerceIn(1L, 100000L))
                 put("support_reply_target_hours", settings.supportReplyTargetHours.coerceIn(1L, 168L))
+                put("telegram_url", settings.telegramUrl.trim().ifBlank { "https://t.me/yteemofficial" }.take(300))
                 put("terms_summary", settings.termsSummary.take(4000))
                 put("privacy_summary", settings.privacySummary.take(4000))
                 put("updated_at", AppTimestamp.now().toIsoString())
@@ -577,6 +599,45 @@ class UserAndSettingsRepository(
         throw e
     } catch (e: Exception) {
         handleFirestoreError(e, OperationType.WRITE, "yteem_settings/$SETTINGS_DOC_ID")
+        Result.failure(e)
+    }
+
+    suspend fun adminSendBroadcast(
+        title: String,
+        body: String,
+        priority: String
+    ): Result<Int> = try {
+        client.requireUid()
+        val cleanTitle = title.trim().take(120)
+        val cleanBody = body.trim().take(1000)
+        require(cleanTitle.length >= 2 && cleanBody.length >= 2) {
+            "Title and message must be at least 2 characters"
+        }
+        val raw = client.rpc(
+            "yteem_admin_send_broadcast",
+            JSONObject().apply {
+                put("p_title", cleanTitle)
+                put("p_body", cleanBody)
+                put("p_priority", priority)
+            }
+        )
+        val count = runCatching { JSONObject(raw).optInt("recipients", 0) }.getOrDefault(0)
+        Result.success(count)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.CREATE, "yteem_broadcasts")
+        Result.failure(e)
+    }
+
+    suspend fun adminDeleteBroadcast(broadcastId: String): Result<Unit> = try {
+        client.requireUid()
+        client.rpc("yteem_admin_delete_broadcast", JSONObject().put("p_broadcast_id", broadcastId))
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.DELETE, "yteem_broadcasts/$broadcastId")
         Result.failure(e)
     }
 }

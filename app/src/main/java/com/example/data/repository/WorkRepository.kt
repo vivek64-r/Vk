@@ -1,9 +1,11 @@
 package com.example.data.repository
 
 import com.example.data.model.AppTimestamp
+import com.example.data.model.CLAIM_COUNTDOWN_MS
 import com.example.data.model.CreatorContactStatus
 import com.example.data.model.CreatorRecord
 import com.example.data.model.PersonalNote
+import com.example.data.model.SubmissionReceipt
 import com.example.data.model.TargetPeriod
 import com.example.data.model.TargetScope
 import com.example.data.model.TargetStatus
@@ -523,7 +525,7 @@ class WorkRepository(
         client.select("yteem_task_submissions", params).mapObjects { it.toTaskSubmission() }
     }
 
-    suspend fun submitCampaignLink(campaign: TaskCampaign, rawLink: String): Result<String> = try {
+    suspend fun submitCampaignLink(campaign: TaskCampaign, rawLink: String): Result<SubmissionReceipt> = try {
         client.requireUid()
         val clean = rawLink.trim()
         val validationError = TaskLinkValidator.validatePlatformLink(campaign.platformEnum, clean)
@@ -536,12 +538,98 @@ class WorkRepository(
                 put("p_link", clean)
             }
         )
-        val code = runCatching { JSONObject(raw).optString("submission_code", "Submitted") }.getOrDefault("Submitted")
-        Result.success(code)
+        val json = runCatching { JSONObject(raw) }.getOrNull()
+        val subId = json?.optString("id", "").orEmpty()
+        val code = json?.optString("submission_code", "SB1001").orEmpty().ifBlank { "SB1001" }
+        val reward = json?.optLong("calculated_reward", campaign.rewardAmount) ?: campaign.rewardAmount
+        val unlockTs = json?.optString("claim_unlock_at", "")?.takeIf { it.isNotBlank() }?.let { AppTimestamp.parseIso(it)?.toDate()?.time }
+        val createdTs = json?.optString("created_at", "")?.takeIf { it.isNotBlank() }?.let { AppTimestamp.parseIso(it)?.toDate()?.time }
+        val effectiveUnlockMs = unlockTs
+            ?: createdTs?.let { it + CLAIM_COUNTDOWN_MS }
+            ?: (ServerClock.currentTimeMillis() + CLAIM_COUNTDOWN_MS)
+
+        Result.success(
+            SubmissionReceipt(
+                id = subId,
+                submissionCode = code,
+                platform = campaign.platformEnum,
+                category = campaign.categoryEnum,
+                campaignTitle = campaign.title,
+                calculatedReward = reward,
+                claimUnlockAtMillis = effectiveUnlockMs
+            )
+        )
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         handleFirestoreError(e, OperationType.CREATE, "rpc/yteem_submit_campaign_task")
+        Result.failure(e)
+    }
+
+    suspend fun submitDirectTask(
+        platform: TaskPlatform,
+        category: TaskCategory,
+        selectedCampaign: TaskCampaign?,
+        rawLink: String
+    ): Result<SubmissionReceipt> {
+        if (selectedCampaign != null) {
+            return submitCampaignLink(selectedCampaign, rawLink)
+        }
+        return try {
+            client.requireUid()
+            val clean = rawLink.trim()
+            val validationError = TaskLinkValidator.validatePlatformLink(platform, clean)
+            require(validationError == null) { validationError ?: "Invalid link" }
+
+            val raw = client.rpc(
+                "yteem_submit_direct_task",
+                JSONObject().apply {
+                    put("p_platform", platform.name)
+                    put("p_category", category.name)
+                    put("p_link", clean)
+                }
+            )
+            val json = runCatching { JSONObject(raw) }.getOrNull()
+            val subId = json?.optString("id", "").orEmpty()
+            val code = json?.optString("submission_code", "SB1001").orEmpty().ifBlank { "SB1001" }
+            val reward = json?.optLong("calculated_reward", 0L) ?: 0L
+            val unlockTs = json?.optString("claim_unlock_at", "")?.takeIf { it.isNotBlank() }?.let { AppTimestamp.parseIso(it)?.toDate()?.time }
+            val createdTs = json?.optString("created_at", "")?.takeIf { it.isNotBlank() }?.let { AppTimestamp.parseIso(it)?.toDate()?.time }
+            val effectiveUnlockMs = unlockTs
+                ?: createdTs?.let { it + CLAIM_COUNTDOWN_MS }
+                ?: (ServerClock.currentTimeMillis() + CLAIM_COUNTDOWN_MS)
+
+            Result.success(
+                SubmissionReceipt(
+                    id = subId,
+                    submissionCode = code,
+                    platform = platform,
+                    category = category,
+                    campaignTitle = "${platform.displayName} ${category.displayName}",
+                    calculatedReward = reward,
+                    claimUnlockAtMillis = effectiveUnlockMs
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "rpc/yteem_submit_direct_task")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun claimSubmissionReward(submissionId: String): Result<Long> = try {
+        client.requireUid()
+        val raw = client.rpc(
+            "yteem_claim_submission_reward",
+            JSONObject().put("p_submission_id", submissionId)
+        )
+        val reward = runCatching { JSONObject(raw).optLong("reward", 0L) }.getOrDefault(0L)
+        Result.success(reward)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.WRITE, "rpc/yteem_claim_submission_reward")
         Result.failure(e)
     }
 

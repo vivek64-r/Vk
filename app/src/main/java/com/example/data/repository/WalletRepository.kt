@@ -1,5 +1,7 @@
 package com.example.data.repository
 
+import com.example.data.model.PayoutDetailsValidator
+import com.example.data.model.PayoutMethod
 import com.example.data.model.TxDirection
 import com.example.data.model.TxReasonCategory
 import com.example.data.model.TxStatus
@@ -51,7 +53,12 @@ class WalletRepository(
         wallet: Wallet,
         existingWithdrawals: List<WithdrawalRequest>,
         amount: Long,
-        minWithdrawalAmount: Long
+        minWithdrawalAmount: Long,
+        payoutMethod: PayoutMethod,
+        upiId: String,
+        bankAccountHolder: String,
+        bankAccountNumber: String,
+        bankIfscCode: String
     ): Result<Unit> = try {
         val uid = client.requireUid()
         require(amount >= minWithdrawalAmount) { "Minimum withdrawal amount is ₹$minWithdrawalAmount" }
@@ -62,9 +69,44 @@ class WalletRepository(
         }
         require(!hasOpen) { "You already have an active withdrawal request in progress" }
 
+        val cleanUpi: String
+        val cleanHolder: String
+        val cleanAccNo: String
+        val cleanIfsc: String
+
+        when (payoutMethod) {
+            PayoutMethod.UPI -> {
+                val err = PayoutDetailsValidator.validateUpiId(upiId)
+                require(err == null) { err ?: "Invalid UPI ID" }
+                cleanUpi = PayoutDetailsValidator.normalizeUpiId(upiId)
+                cleanHolder = ""
+                cleanAccNo = ""
+                cleanIfsc = ""
+            }
+            PayoutMethod.BANK -> {
+                val err = PayoutDetailsValidator.validateBankAccount(
+                    accountHolder = bankAccountHolder,
+                    accountNumber = bankAccountNumber,
+                    ifscCode = bankIfscCode
+                )
+                require(err == null) { err ?: "Invalid bank details" }
+                cleanUpi = ""
+                cleanHolder = bankAccountHolder.trim().take(120)
+                cleanAccNo = PayoutDetailsValidator.normalizeAccountNumber(bankAccountNumber)
+                cleanIfsc = PayoutDetailsValidator.normalizeIfscCode(bankIfscCode)
+            }
+        }
+
         client.rpc(
             "yteem_request_withdrawal",
-            JSONObject().put("p_amount", amount)
+            JSONObject().apply {
+                put("p_amount", amount)
+                put("p_payout_method", payoutMethod.name)
+                put("p_upi_id", cleanUpi)
+                put("p_bank_account_holder", cleanHolder)
+                put("p_bank_account_number", cleanAccNo)
+                put("p_bank_ifsc_code", cleanIfsc)
+            }
         )
         Result.success(Unit)
     } catch (e: CancellationException) {

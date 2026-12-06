@@ -1,11 +1,17 @@
 package com.example
 
 import com.example.data.model.AppTimestamp
+import com.example.data.model.CLAIM_COUNTDOWN_MS
 import com.example.data.model.CreatorLevel
 import com.example.data.model.CreatorLevelCalculator
 import com.example.data.model.InstagramStoryRewardChart
+import com.example.data.model.PayoutDetailsValidator
+import com.example.data.model.PayoutMethod
 import com.example.data.model.TaskLinkValidator
 import com.example.data.model.TaskPlatform
+import com.example.data.model.TaskSubmission
+import com.example.data.model.WithdrawalRequest
+import com.example.data.model.formatCountdownHms
 import com.example.data.repository.PasswordCryptoHelper
 import com.example.data.repository.SupabaseRestClient
 import com.example.data.repository.SupabaseStorageHelper
@@ -152,5 +158,47 @@ class ExampleUnitTest {
     assertEquals(CreatorLevel.SILVER, CreatorLevelCalculator.evaluate(5, 500).level)
     assertEquals(CreatorLevel.GOLD, CreatorLevelCalculator.evaluate(15, 5_000).level)
     assertEquals(CreatorLevel.PLATINUM, CreatorLevelCalculator.evaluate(40, 25_000).level)
+  }
+
+  @Test
+  fun fiveHourClaimCountdownAndUnlockCalculation() {
+    assertEquals("05:00:00", formatCountdownHms(CLAIM_COUNTDOWN_MS))
+    assertEquals("04:59:59", formatCountdownHms(CLAIM_COUNTDOWN_MS - 1000L))
+    assertEquals("00:00:00", formatCountdownHms(0L))
+    assertEquals("00:00:00", formatCountdownHms(-5000L))
+
+    val created = AppTimestamp(seconds = 1_765_000_000L, nanoseconds = 0)
+    val explicitUnlock = AppTimestamp(seconds = 1_765_018_000L, nanoseconds = 0)
+    val subWithExplicit = TaskSubmission(createdAt = created, claimUnlockAt = explicitUnlock)
+    assertEquals(1_765_018_000_000L, subWithExplicit.effectiveClaimUnlockMillis())
+
+    val subWithFallback = TaskSubmission(createdAt = created, claimUnlockAt = null)
+    assertEquals(1_765_000_000_000L + CLAIM_COUNTDOWN_MS, subWithFallback.effectiveClaimUnlockMillis())
+  }
+
+  @Test
+  fun payoutDetailsValidationAndSummariesWork() {
+    assertNull(PayoutDetailsValidator.validateUpiId("rahul.verma@okaxis"))
+    assertNotNull(PayoutDetailsValidator.validateUpiId(""))
+    assertNotNull(PayoutDetailsValidator.validateUpiId("rahulwithoutat"))
+
+    assertNull(PayoutDetailsValidator.validateBankAccount("Rahul Kumar", "123456789012", "SBIN0001234"))
+    assertNotNull(PayoutDetailsValidator.validateBankAccount("", "123456789012", "SBIN0001234"))
+    assertNotNull(PayoutDetailsValidator.validateBankAccount("Rahul Kumar", "12345", "SBIN0001234"))
+    assertNotNull(PayoutDetailsValidator.validateBankAccount("Rahul Kumar", "123456789012", "SBIN1001234"))
+    assertEquals("SBIN0001234", PayoutDetailsValidator.normalizeIfscCode("sbin 0001234"))
+
+    val upiWd = WithdrawalRequest(payoutMethod = PayoutMethod.UPI.name, upiId = "rahul@upi")
+    assertEquals("UPI · rahul@upi", upiWd.userPayoutSummary())
+    assertEquals("UPI: rahul@upi", upiWd.adminPayoutDetails())
+
+    val bankWd = WithdrawalRequest(
+      payoutMethod = PayoutMethod.BANK.name,
+      bankAccountHolder = "Rahul Kumar",
+      bankAccountNumber = "123456789012",
+      bankIfscCode = "SBIN0001234"
+    )
+    assertEquals("Bank · ••••9012 · SBIN0001234", bankWd.userPayoutSummary())
+    assertEquals("Bank: Rahul Kumar · A/C 123456789012 · IFSC SBIN0001234", bankWd.adminPayoutDetails())
   }
 }

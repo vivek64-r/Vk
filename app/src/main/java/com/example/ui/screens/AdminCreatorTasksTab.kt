@@ -532,7 +532,12 @@ fun AdminSubmissionsReviewPane(
                                 MemberCodeBadge(sub.submissionCode)
                                 Text("${sub.creatorName} (${sub.creatorCode})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                             }
-                            StatusPill(sub.status, tone)
+                            val adminStatusLabel = when {
+                                sub.statusEnum == SubmissionStatus.APPROVED && sub.rewardClaimed -> "CLAIMED"
+                                sub.statusEnum == SubmissionStatus.APPROVED -> "APPROVED · UNCLAIMED"
+                                else -> sub.status
+                            }
+                            StatusPill(adminStatusLabel, tone)
                         }
                         Spacer(Modifier.height(4.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {

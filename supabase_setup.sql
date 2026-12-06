@@ -28,10 +28,14 @@ CREATE TABLE IF NOT EXISTS public.yteem_settings (
     allow_posting boolean NOT NULL DEFAULT true,
     min_withdrawal_amount bigint NOT NULL DEFAULT 100 CHECK (min_withdrawal_amount >= 1),
     support_reply_target_hours bigint NOT NULL DEFAULT 2 CHECK (support_reply_target_hours >= 1),
+    telegram_url text NOT NULL DEFAULT 'https://t.me/yteemofficial',
     terms_summary text NOT NULL DEFAULT 'All community posts, tasks, creator records, and payouts follow yteem moderation and verification rules.',
     privacy_summary text NOT NULL DEFAULT 'Your private profile, login credentials, direct support messages, wallet balance, and work history are strictly isolated.',
     updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE public.yteem_settings
+    ADD COLUMN IF NOT EXISTS telegram_url text NOT NULL DEFAULT 'https://t.me/yteemofficial';
 
 CREATE TABLE IF NOT EXISTS public.yteem_users (
     uid text PRIMARY KEY,
@@ -292,7 +296,11 @@ CREATE TABLE IF NOT EXISTS public.yteem_withdrawals (
     member_code text NOT NULL,
     member_name text NOT NULL,
     amount bigint NOT NULL CHECK (amount > 0),
+    payout_method text NOT NULL DEFAULT 'UPI' CHECK (payout_method IN ('UPI', 'BANK')),
     upi_id text NOT NULL DEFAULT '',
+    bank_account_holder text NOT NULL DEFAULT '',
+    bank_account_number text NOT NULL DEFAULT '',
+    bank_ifsc_code text NOT NULL DEFAULT '',
     status text NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'APPROVED', 'PROCESSING', 'PAID', 'REJECTED')),
     payment_proof_image text,
     payment_ref_id text,
@@ -301,6 +309,12 @@ CREATE TABLE IF NOT EXISTS public.yteem_withdrawals (
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- Idempotent upgrade for existing installations
+ALTER TABLE public.yteem_withdrawals ADD COLUMN IF NOT EXISTS payout_method text NOT NULL DEFAULT 'UPI';
+ALTER TABLE public.yteem_withdrawals ADD COLUMN IF NOT EXISTS bank_account_holder text NOT NULL DEFAULT '';
+ALTER TABLE public.yteem_withdrawals ADD COLUMN IF NOT EXISTS bank_account_number text NOT NULL DEFAULT '';
+ALTER TABLE public.yteem_withdrawals ADD COLUMN IF NOT EXISTS bank_ifsc_code text NOT NULL DEFAULT '';
 
 CREATE TABLE IF NOT EXISTS public.yteem_notifications (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -1073,7 +1087,16 @@ BEGIN
 END;
 $$;
 
-CREATE OR REPLACE FUNCTION public.yteem_request_withdrawal(p_amount bigint)
+DROP FUNCTION IF EXISTS public.yteem_request_withdrawal(bigint);
+
+CREATE OR REPLACE FUNCTION public.yteem_request_withdrawal(
+    p_amount bigint,
+    p_payout_method text DEFAULT 'UPI',
+    p_upi_id text DEFAULT '',
+    p_bank_account_holder text DEFAULT '',
+    p_bank_account_number text DEFAULT '',
+    p_bank_ifsc_code text DEFAULT ''
+)
 RETURNS void
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -1085,6 +1108,11 @@ DECLARE
     v_wallet record;
     v_user record;
     v_code text;
+    v_method text;
+    v_upi text;
+    v_holder text;
+    v_acc_no text;
+    v_ifsc text;
 BEGIN
     IF NOT public.yteem_session_is_active() THEN
         RAISE EXCEPTION 'Active session required.';
@@ -1100,6 +1128,36 @@ BEGIN
         RAISE EXCEPTION 'Maximum single withdrawal is ₹10,00,000';
     END IF;
 
+    v_method := upper(trim(coalesce(p_payout_method, 'UPI')));
+    IF v_method NOT IN ('UPI', 'BANK') THEN
+        RAISE EXCEPTION 'Choose UPI or Bank Account for withdrawal.';
+    END IF;
+
+    v_upi := lower(trim(coalesce(p_upi_id, '')));
+    v_holder := left(trim(coalesce(p_bank_account_holder, '')), 120);
+    v_acc_no := regexp_replace(coalesce(p_bank_account_number, ''), '[^0-9]', '', 'g');
+    v_ifsc := upper(regexp_replace(coalesce(p_bank_ifsc_code, ''), '[^A-Za-z0-9]', '', 'g'));
+
+    IF v_method = 'UPI' THEN
+        IF v_upi !~ '^[a-z0-9._-]{2,}@[a-z0-9.-]{2,}$' THEN
+            RAISE EXCEPTION 'Please enter a valid UPI ID (e.g. name@upi).';
+        END IF;
+        v_holder := '';
+        v_acc_no := '';
+        v_ifsc := '';
+    ELSE
+        IF length(v_holder) < 2 THEN
+            RAISE EXCEPTION 'Please enter account holder name.';
+        END IF;
+        IF v_acc_no !~ '^[0-9]{9,18}$' THEN
+            RAISE EXCEPTION 'Please enter a valid 9-18 digit bank account number.';
+        END IF;
+        IF v_ifsc !~ '^[A-Z]{4}0[A-Z0-9]{6}$' THEN
+            RAISE EXCEPTION 'Please enter a valid 11-character IFSC code.';
+        END IF;
+        v_upi := '';
+    END IF;
+
     IF EXISTS (
         SELECT 1 FROM public.yteem_withdrawals
         WHERE member_uid = v_uid AND status IN ('PENDING', 'APPROVED', 'PROCESSING')
@@ -1111,7 +1169,13 @@ BEGIN
     IF NOT FOUND OR v_wallet.available_balance < p_amount THEN
         RAISE EXCEPTION 'Insufficient available balance.';
     END IF;
-    SELECT member_code, full_name, coalesce(upi_id, '') AS upi_id INTO v_user FROM public.yteem_users WHERE uid = v_uid;
+    SELECT member_code, full_name INTO v_user FROM public.yteem_users WHERE uid = v_uid;
+
+    IF v_method = 'UPI' THEN
+        UPDATE public.yteem_users
+        SET upi_id = v_upi, updated_at = now()
+        WHERE uid = v_uid;
+    END IF;
 
     UPDATE public.yteem_wallets
     SET available_balance = available_balance - p_amount,
@@ -1121,9 +1185,11 @@ BEGIN
 
     v_code := 'WD' || lpad(((1000 + floor(random() * 8999)::int)::text), 4, '0');
     INSERT INTO public.yteem_withdrawals (
-        request_code, member_uid, member_code, member_name, amount, upi_id, status
+        request_code, member_uid, member_code, member_name, amount,
+        payout_method, upi_id, bank_account_holder, bank_account_number, bank_ifsc_code, status
     ) VALUES (
-        v_code, v_uid, v_user.member_code, v_user.full_name, p_amount, v_user.upi_id, 'PENDING'
+        v_code, v_uid, v_user.member_code, v_user.full_name, p_amount,
+        v_method, v_upi, v_holder, v_acc_no, v_ifsc, 'PENDING'
     );
 END;
 $$;
@@ -1472,7 +1538,7 @@ GRANT EXECUTE ON FUNCTION public.yteem_add_comment(uuid, text, text, text) TO an
 GRANT EXECUTE ON FUNCTION public.yteem_delete_comment(uuid, uuid) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.yteem_report_post(uuid, text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.yteem_add_creator(text, text, text, text, text, text) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.yteem_request_withdrawal(bigint) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.yteem_request_withdrawal(bigint, text, text, text, text, text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.yteem_admin_adjust_wallet(text, bigint, text, text, text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.yteem_admin_reverse_transaction(uuid) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.yteem_admin_process_withdrawal(uuid, text, text, text, text) TO anon, authenticated;
@@ -1730,9 +1796,31 @@ CREATE TABLE IF NOT EXISTS public.yteem_task_submissions (
     rejection_reason text,
     reviewed_by_uid text,
     reviewed_at timestamptz,
+    claim_unlock_at timestamptz NOT NULL DEFAULT (now() + interval '5 hours'),
+    reward_claimed boolean NOT NULL DEFAULT false,
+    reward_claimed_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- Idempotent migration for existing databases
+ALTER TABLE public.yteem_task_submissions
+    ADD COLUMN IF NOT EXISTS claim_unlock_at timestamptz NOT NULL DEFAULT (now() + interval '5 hours'),
+    ADD COLUMN IF NOT EXISTS reward_claimed boolean NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS reward_claimed_at timestamptz;
+
+-- Backfill legacy approved rows that already received wallet credit so they cannot be claimed twice
+UPDATE public.yteem_task_submissions s
+SET reward_claimed = true,
+    reward_claimed_at = coalesce(s.reviewed_at, s.updated_at, now())
+WHERE s.status = 'APPROVED'
+  AND s.reward_claimed = false
+  AND EXISTS (
+      SELECT 1 FROM public.yteem_transactions t
+      WHERE t.member_uid = s.creator_uid
+        AND t.direction = 'CREDIT'
+        AND t.reason_note LIKE '%' || s.submission_code || '%'
+  );
 
 CREATE INDEX IF NOT EXISTS idx_yteem_campaigns_enabled ON public.yteem_task_campaigns (enabled, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_yteem_submissions_creator ON public.yteem_task_submissions (creator_uid, created_at DESC);
@@ -1864,19 +1952,21 @@ BEGIN
         submission_code, campaign_id, campaign_code, campaign_title,
         platform, category, creator_uid, creator_code, creator_name,
         submitted_link, normalized_link, verified_followers_snapshot,
-        calculated_reward, status
+        calculated_reward, status, claim_unlock_at, reward_claimed
     ) VALUES (
         v_code, v_camp.id, v_camp.campaign_code, v_camp.title,
         v_camp.platform, v_camp.category, v_user.uid, v_user.member_code, v_user.full_name,
         v_clean_link, v_norm_link, coalesce(v_user.verified_followers, 0),
-        v_reward, 'PENDING'
+        v_reward, 'PENDING', now() + interval '5 hours', false
     ) RETURNING id INTO v_sub_id;
 
     RETURN jsonb_build_object(
         'id', v_sub_id,
         'submission_code', v_code,
         'calculated_reward', v_reward,
-        'status', 'PENDING'
+        'status', 'PENDING',
+        'created_at', now(),
+        'claim_unlock_at', now() + interval '5 hours'
     );
 END;
 $$;
@@ -1947,32 +2037,6 @@ BEGIN
         SET total_completed_work = total_completed_work + 1,
             updated_at = now()
         WHERE uid = v_sub.creator_uid;
-
-        IF v_reward > 0 THEN
-            INSERT INTO public.yteem_wallets (member_uid, member_code)
-            VALUES (v_sub.creator_uid, v_sub.creator_code)
-            ON CONFLICT (member_uid) DO NOTHING;
-
-            SELECT * INTO v_wallet FROM public.yteem_wallets WHERE member_uid = v_sub.creator_uid FOR UPDATE;
-            v_reason_cat := CASE WHEN v_sub.category = 'STORY_TASK' THEN 'STORY_PAYMENT' ELSE 'WORK_REWARD' END;
-
-            UPDATE public.yteem_wallets
-            SET available_balance = available_balance + v_reward,
-                total_earning = total_earning + v_reward,
-                story_earning = CASE WHEN v_sub.category = 'STORY_TASK' THEN story_earning + v_reward ELSE story_earning END,
-                updated_at = now()
-            WHERE member_uid = v_sub.creator_uid;
-
-            v_tx_code := 'TX' || lpad(((1000 + floor(random() * 8999)::int)::text), 4, '0');
-            INSERT INTO public.yteem_transactions (
-                tx_code, member_uid, member_code, amount, direction, reason_category,
-                reason_note, previous_balance, new_balance, admin_uid, status
-            ) VALUES (
-                v_tx_code, v_sub.creator_uid, v_sub.creator_code, v_reward, 'CREDIT', v_reason_cat,
-                left(v_sub.platform || ' ' || replace(v_sub.category, '_', ' ') || ' (' || v_sub.submission_code || ')', 300),
-                v_wallet.available_balance, v_wallet.available_balance + v_reward, v_actor_uid, 'COMPLETED'
-            );
-        END IF;
     END IF;
 
     INSERT INTO public.yteem_notifications (member_uid, type, title, body, ref_id)
@@ -1981,7 +2045,7 @@ BEGIN
         CASE WHEN p_approve THEN 'WORK_APPROVED' ELSE 'WORK_REJECTED' END,
         left(CASE WHEN p_approve THEN 'Task Approved: ' || v_sub.submission_code ELSE 'Task Rejected: ' || v_sub.submission_code END, 120),
         left(CASE WHEN p_approve THEN
-            'Approved! ₹' || v_reward || ' credited to your wallet for ' || v_sub.campaign_title
+            'Approved! Claim ₹' || v_reward || ' once your 5-hour countdown completes for ' || v_sub.campaign_title
         ELSE
             'Reason: ' || v_clean_reject
         END, 500),
@@ -1994,6 +2058,111 @@ BEGIN
         CASE WHEN p_approve THEN 'APPROVE_SUBMISSION' ELSE 'REJECT_SUBMISSION' END,
         'SUBMISSION', p_submission_id::text,
         v_sub.submission_code || ' (' || v_sub.creator_code || ') ' || v_sub.platform || ' ₹' || v_reward
+    );
+END;
+$$;
+
+-- Member one-time Claim Reward RPC (strictly enforces: Server 5h timer + Admin Approval + One-Time Credit)
+CREATE OR REPLACE FUNCTION public.yteem_claim_submission_reward(
+    p_submission_id uuid
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+    v_uid text;
+    v_sub record;
+    v_wallet record;
+    v_unlock_at timestamptz;
+    v_reward bigint;
+    v_tx_code text;
+    v_reason_cat text;
+BEGIN
+    IF NOT public.yteem_session_is_active() THEN
+        RAISE EXCEPTION 'Active session required.';
+    END IF;
+
+    v_uid := public.yteem_session_uid();
+
+    SELECT * INTO v_sub
+    FROM public.yteem_task_submissions
+    WHERE id = p_submission_id
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Submission not found.';
+    END IF;
+
+    IF v_sub.creator_uid <> v_uid THEN
+        RAISE EXCEPTION 'You can only claim your own submission.';
+    END IF;
+
+    IF v_sub.status = 'REJECTED' THEN
+        RAISE EXCEPTION 'Rejected task cannot be claimed.';
+    END IF;
+
+    IF v_sub.status <> 'APPROVED' THEN
+        RAISE EXCEPTION 'Pending Admin approval. Reward unlocks after approval.';
+    END IF;
+
+    IF v_sub.reward_claimed THEN
+        RAISE EXCEPTION 'Reward already claimed for this submission.';
+    END IF;
+
+    v_unlock_at := coalesce(v_sub.claim_unlock_at, v_sub.created_at + interval '5 hours');
+    IF now() < v_unlock_at THEN
+        RAISE EXCEPTION '5-hour countdown is still running. Please wait until it reaches 00:00:00.';
+    END IF;
+
+    v_reward := greatest(0, coalesce(v_sub.calculated_reward, 0));
+
+    UPDATE public.yteem_task_submissions
+    SET reward_claimed = true,
+        reward_claimed_at = now(),
+        updated_at = now()
+    WHERE id = p_submission_id;
+
+    IF v_reward > 0 THEN
+        INSERT INTO public.yteem_wallets (member_uid, member_code)
+        VALUES (v_sub.creator_uid, v_sub.creator_code)
+        ON CONFLICT (member_uid) DO NOTHING;
+
+        SELECT * INTO v_wallet FROM public.yteem_wallets WHERE member_uid = v_sub.creator_uid FOR UPDATE;
+        v_reason_cat := CASE WHEN v_sub.category = 'STORY_TASK' THEN 'STORY_PAYMENT' ELSE 'WORK_REWARD' END;
+
+        UPDATE public.yteem_wallets
+        SET available_balance = available_balance + v_reward,
+            total_earning = total_earning + v_reward,
+            story_earning = CASE WHEN v_sub.category = 'STORY_TASK' THEN story_earning + v_reward ELSE story_earning END,
+            updated_at = now()
+        WHERE member_uid = v_sub.creator_uid;
+
+        v_tx_code := 'TX' || lpad(((1000 + floor(random() * 8999)::int)::text), 4, '0');
+        INSERT INTO public.yteem_transactions (
+            tx_code, member_uid, member_code, amount, direction, reason_category,
+            reason_note, previous_balance, new_balance, admin_uid, status
+        ) VALUES (
+            v_tx_code, v_sub.creator_uid, v_sub.creator_code, v_reward, 'CREDIT', v_reason_cat,
+            left('Claimed ' || v_sub.platform || ' ' || replace(v_sub.category, '_', ' ') || ' (' || v_sub.submission_code || ')', 300),
+            v_wallet.available_balance, v_wallet.available_balance + v_reward, coalesce(v_sub.reviewed_by_uid, v_uid), 'COMPLETED'
+        );
+    END IF;
+
+    INSERT INTO public.yteem_notifications (member_uid, type, title, body, ref_id)
+    VALUES (
+        v_sub.creator_uid,
+        'WALLET_CREDIT',
+        left('Reward Claimed: ' || v_sub.submission_code, 120),
+        left('₹' || v_reward || ' credited to your Wallet for ' || v_sub.campaign_title, 500),
+        p_submission_id::text
+    );
+
+    RETURN jsonb_build_object(
+        'claimed', true,
+        'reward', v_reward,
+        'submission_code', v_sub.submission_code
     );
 END;
 $$;
@@ -2113,10 +2282,140 @@ BEGIN
 END;
 $$;
 
+-- Direct inline Platform + Task Type link submission RPC (auto-matches or creates open task)
+CREATE OR REPLACE FUNCTION public.yteem_submit_direct_task(
+    p_platform text,
+    p_category text,
+    p_link text
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+    v_uid text;
+    v_user record;
+    v_camp record;
+    v_clean_platform text;
+    v_clean_category text;
+    v_clean_link text;
+    v_norm_link text;
+    v_reward bigint;
+    v_code text;
+    v_camp_code text;
+    v_sub_id uuid;
+BEGIN
+    IF NOT public.yteem_session_is_active() THEN
+        RAISE EXCEPTION 'Active session required.';
+    END IF;
+
+    v_uid := public.yteem_session_uid();
+    v_clean_platform := upper(trim(coalesce(p_platform, '')));
+    v_clean_category := upper(trim(coalesce(p_category, '')));
+    IF v_clean_platform NOT IN ('YOUTUBE', 'INSTAGRAM', 'FACEBOOK') THEN
+        RAISE EXCEPTION 'Invalid platform.';
+    END IF;
+    IF v_clean_category NOT IN ('VIDEO_TASK', 'STORY_TASK', 'REEL_TASK') THEN
+        RAISE EXCEPTION 'Invalid task type.';
+    END IF;
+
+    v_clean_link := trim(coalesce(p_link, ''));
+    IF length(v_clean_link) < 10 OR v_clean_link !~* '^https?://[^\s]+\.[^\s]+$' THEN
+        RAISE EXCEPTION 'Enter a valid task link starting with https://';
+    END IF;
+    IF length(v_clean_link) > 500 THEN
+        RAISE EXCEPTION 'Submitted link is too long.';
+    END IF;
+
+    v_norm_link := public.yteem_normalize_link(v_clean_link);
+
+    IF v_clean_platform = 'YOUTUBE' AND v_norm_link NOT LIKE '%youtube.com%' AND v_norm_link NOT LIKE '%youtu.be%' THEN
+        RAISE EXCEPTION 'Please submit a valid YouTube video link (youtube.com or youtu.be).';
+    ELSIF v_clean_platform = 'INSTAGRAM' AND v_norm_link NOT LIKE '%instagram.com%' AND v_norm_link NOT LIKE '%instagr.am%' THEN
+        RAISE EXCEPTION 'Please submit a valid Instagram Story or Reel link (instagram.com).';
+    ELSIF v_clean_platform = 'FACEBOOK' AND v_norm_link NOT LIKE '%facebook.com%' AND v_norm_link NOT LIKE '%fb.watch%' AND v_norm_link NOT LIKE '%fb.com%' THEN
+        RAISE EXCEPTION 'Please submit a valid Facebook Story or Reel link (facebook.com or fb.watch).';
+    END IF;
+
+    IF EXISTS (
+        SELECT 1 FROM public.yteem_task_submissions
+        WHERE normalized_link = v_norm_link
+          AND status IN ('PENDING', 'APPROVED')
+    ) THEN
+        RAISE EXCEPTION 'Duplicate link detected: this link has already been submitted.';
+    END IF;
+
+    -- Match the newest active campaign for this platform + category, or auto-create an open task
+    SELECT * INTO v_camp
+    FROM public.yteem_task_campaigns
+    WHERE platform = v_clean_platform
+      AND category = v_clean_category
+      AND enabled = true
+      AND (deadline_at IS NULL OR deadline_at >= now())
+    ORDER BY created_at DESC
+    LIMIT 1;
+
+    IF NOT FOUND THEN
+        v_camp_code := left(v_clean_platform, 2) || lpad(((1000 + floor(random() * 8999)::int)::text), 4, '0');
+        INSERT INTO public.yteem_task_campaigns (
+            campaign_code, platform, category, title, instructions,
+            reward_amount, use_follower_chart, enabled, created_by_uid
+        ) VALUES (
+            v_camp_code,
+            v_clean_platform,
+            v_clean_category,
+            initcap(lower(v_clean_platform)) || ' ' || initcap(replace(lower(v_clean_category), '_', ' ')),
+            'Submit your published link for verification.',
+            0,
+            (v_clean_platform = 'INSTAGRAM' AND v_clean_category = 'STORY_TASK'),
+            true,
+            v_uid
+        ) RETURNING * INTO v_camp;
+    END IF;
+
+    SELECT uid, member_code, full_name, verified_followers, followers_verified
+    INTO v_user
+    FROM public.yteem_users
+    WHERE uid = v_uid;
+
+    IF v_camp.use_follower_chart OR (v_clean_platform = 'INSTAGRAM' AND v_clean_category = 'STORY_TASK') THEN
+        v_reward := public.yteem_ig_story_reward(v_user.verified_followers);
+    ELSE
+        v_reward := greatest(0, v_camp.reward_amount);
+    END IF;
+
+    v_code := 'SB' || lpad(((1000 + floor(random() * 8999)::int)::text), 4, '0');
+
+    INSERT INTO public.yteem_task_submissions (
+        submission_code, campaign_id, campaign_code, campaign_title,
+        platform, category, creator_uid, creator_code, creator_name,
+        submitted_link, normalized_link, verified_followers_snapshot,
+        calculated_reward, status, claim_unlock_at, reward_claimed
+    ) VALUES (
+        v_code, v_camp.id, v_camp.campaign_code, v_camp.title,
+        v_clean_platform, v_clean_category, v_user.uid, v_user.member_code, v_user.full_name,
+        v_clean_link, v_norm_link, coalesce(v_user.verified_followers, 0),
+        v_reward, 'PENDING', now() + interval '5 hours', false
+    ) RETURNING id INTO v_sub_id;
+
+    RETURN jsonb_build_object(
+        'id', v_sub_id,
+        'submission_code', v_code,
+        'calculated_reward', v_reward,
+        'status', 'PENDING',
+        'created_at', now(),
+        'claim_unlock_at', now() + interval '5 hours'
+    );
+END;
+$$;
+
 GRANT EXECUTE ON FUNCTION public.yteem_ig_story_reward(bigint) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.yteem_normalize_link(text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.yteem_submit_campaign_task(uuid, text) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.yteem_submit_direct_task(text, text, text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.yteem_admin_review_submission(uuid, boolean, bigint, text, text) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.yteem_claim_submission_reward(uuid) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.yteem_admin_verify_followers(text, bigint, boolean) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.yteem_claim_referral_code(text) TO anon, authenticated;
 
@@ -2137,4 +2436,112 @@ CREATE POLICY "submissions_read_self_or_admin" ON public.yteem_task_submissions 
 DROP POLICY IF EXISTS "submissions_admin_all" ON public.yteem_task_submissions;
 CREATE POLICY "submissions_admin_all" ON public.yteem_task_submissions FOR ALL
     USING (public.yteem_session_is_admin()) WITH CHECK (public.yteem_session_is_admin());
+
+-- ----------------------------------------------------------------------------
+-- 8. VIP BROADCAST PUSH NOTIFICATIONS (Reaches EVERY installed Android device)
+-- ----------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS public.yteem_broadcasts (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    title text NOT NULL,
+    body text NOT NULL,
+    priority text NOT NULL DEFAULT 'VIP' CHECK (priority IN ('NORMAL', 'VIP', 'URGENT')),
+    created_by_uid text NOT NULL DEFAULT 'admin_owner_001',
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_yteem_broadcasts_created ON public.yteem_broadcasts (created_at DESC);
+
+ALTER TABLE public.yteem_broadcasts ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "broadcasts_public_read" ON public.yteem_broadcasts;
+CREATE POLICY "broadcasts_public_read" ON public.yteem_broadcasts FOR SELECT
+    USING (true);
+
+DROP POLICY IF EXISTS "broadcasts_admin_write" ON public.yteem_broadcasts;
+CREATE POLICY "broadcasts_admin_write" ON public.yteem_broadcasts FOR ALL
+    USING (public.yteem_session_is_admin()) WITH CHECK (public.yteem_session_is_admin());
+
+CREATE OR REPLACE FUNCTION public.yteem_admin_send_broadcast(
+    p_title text,
+    p_body text,
+    p_priority text DEFAULT 'VIP'
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+    v_actor_uid text;
+    v_actor_name text;
+    v_clean_title text;
+    v_clean_body text;
+    v_clean_priority text;
+    v_broadcast_id uuid;
+    v_recipient_count integer := 0;
+BEGIN
+    IF NOT public.yteem_session_is_admin() THEN
+        RAISE EXCEPTION 'Admin access required.';
+    END IF;
+
+    v_actor_uid := public.yteem_session_uid();
+    SELECT full_name INTO v_actor_name FROM public.yteem_users WHERE uid = v_actor_uid;
+
+    v_clean_title := left(trim(coalesce(p_title, '')), 120);
+    v_clean_body := left(trim(coalesce(p_body, '')), 1000);
+    v_clean_priority := CASE
+        WHEN upper(coalesce(p_priority, 'VIP')) IN ('NORMAL', 'VIP', 'URGENT') THEN upper(p_priority)
+        ELSE 'VIP'
+    END;
+
+    IF length(v_clean_title) < 2 OR length(v_clean_body) < 2 THEN
+        RAISE EXCEPTION 'Title and message must be at least 2 characters.';
+    END IF;
+
+    INSERT INTO public.yteem_broadcasts (title, body, priority, created_by_uid)
+    VALUES (v_clean_title, v_clean_body, v_clean_priority, v_actor_uid)
+    RETURNING id INTO v_broadcast_id;
+
+    -- Also mirror into announcements banner & member notifications bell
+    INSERT INTO public.yteem_announcements (title, message, priority, admin_uid)
+    VALUES (v_clean_title, v_clean_body, CASE WHEN v_clean_priority = 'URGENT' THEN 'URGENT' ELSE 'NORMAL' END, v_actor_uid);
+
+    INSERT INTO public.yteem_notifications (member_uid, type, title, body, ref_id, read)
+    SELECT u.uid, 'ANNOUNCEMENT', v_clean_title, left(v_clean_body, 450), v_broadcast_id::text, false
+    FROM public.yteem_users u
+    WHERE u.status <> 'BLOCKED';
+
+    GET DIAGNOSTICS v_recipient_count = ROW_COUNT;
+
+    INSERT INTO public.yteem_audit_logs (actor_uid, actor_name, action, target_type, target_id, details)
+    VALUES (
+        v_actor_uid, coalesce(v_actor_name, 'Admin'), 'SEND_BROADCAST', 'BROADCAST',
+        v_broadcast_id::text, v_clean_title || ' (' || v_recipient_count || ' members + all installed devices)'
+    );
+
+    RETURN jsonb_build_object(
+        'id', v_broadcast_id,
+        'recipients', v_recipient_count
+    );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.yteem_admin_delete_broadcast(p_broadcast_id uuid)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+BEGIN
+    IF NOT public.yteem_session_is_admin() THEN
+        RAISE EXCEPTION 'Admin access required.';
+    END IF;
+    DELETE FROM public.yteem_broadcasts WHERE id = p_broadcast_id;
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.yteem_admin_send_broadcast(text, text, text) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.yteem_admin_delete_broadcast(uuid) TO anon, authenticated;
+
 

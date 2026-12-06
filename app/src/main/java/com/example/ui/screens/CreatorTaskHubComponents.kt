@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -33,9 +35,14 @@ import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.PlayCircleFilled
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material.icons.filled.TaskAlt
+import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Today
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -50,7 +57,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -60,14 +69,20 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.R
+import java.util.Calendar
 import com.example.data.model.CreatorLevel
 import com.example.data.model.CreatorLevelCalculator
 import com.example.data.model.InstagramStoryRewardChart
+import com.example.data.model.SubmissionReceipt
 import com.example.data.model.SubmissionStatus
 import com.example.data.model.TaskCampaign
 import com.example.data.model.TaskCategory
@@ -76,6 +91,9 @@ import com.example.data.model.TaskPlatform
 import com.example.data.model.TaskSubmission
 import com.example.data.model.UserProfile
 import com.example.data.model.Wallet
+import com.example.data.model.formatCountdownHms
+import com.example.data.repository.ServerClock
+import kotlinx.coroutines.delay
 import com.example.ui.components.BadgeTone
 import com.example.ui.components.MemberCodeBadge
 import com.example.ui.components.SectionCard
@@ -97,6 +115,7 @@ import com.example.ui.theme.StatusError
 import com.example.ui.theme.StatusInfo
 import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.StatusWarning
+import com.example.ui.theme.VipViolet
 import com.example.ui.theme.YouTubeRed
 
 fun platformAccentColor(platform: TaskPlatform): Color = when (platform) {
@@ -115,6 +134,25 @@ fun platformIcon(platform: TaskPlatform): ImageVector = when (platform) {
     TaskPlatform.YOUTUBE -> Icons.Filled.PlayCircleFilled
     TaskPlatform.INSTAGRAM -> Icons.Filled.CameraAlt
     TaskPlatform.FACEBOOK -> Icons.Filled.Public
+}
+
+@Composable
+fun PlatformBrandIcon(
+    platform: TaskPlatform,
+    size: Dp = 28.dp,
+    modifier: Modifier = Modifier
+) {
+    val resId = when (platform) {
+        TaskPlatform.YOUTUBE -> R.drawable.ic_brand_youtube
+        TaskPlatform.INSTAGRAM -> R.drawable.ic_brand_instagram
+        TaskPlatform.FACEBOOK -> R.drawable.ic_brand_facebook
+    }
+    Image(
+        painter = painterResource(id = resId),
+        contentDescription = platform.displayName,
+        contentScale = ContentScale.Fit,
+        modifier = modifier.size(size)
+    )
 }
 
 fun creatorLevelColor(level: CreatorLevel): Color = when (level) {
@@ -144,23 +182,53 @@ fun CreatorDashboardHeroCard(
     onOpenWallet: () -> Unit,
     onOpenSupport: () -> Unit
 ) {
-    val totalCount = submissions.size
-    val pendingCount = submissions.count { it.statusEnum == SubmissionStatus.PENDING }
-    val approvedCount = submissions.count { it.statusEnum == SubmissionStatus.APPROVED }
-    val rejectedCount = submissions.count { it.statusEnum == SubmissionStatus.REJECTED }
-    val levelInfo = remember(approvedCount, profile.totalCompletedWork, wallet.totalEarning) {
+    val todayStartMillis = remember(submissions.size) {
+        Calendar.getInstance().apply {
+            timeInMillis = ServerClock.currentTimeMillis()
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
+    val todaySubmissions = remember(submissions, todayStartMillis) {
+        submissions.filter { (it.createdAt?.toDate()?.time ?: 0L) >= todayStartMillis }
+    }
+    val todayTotalCount = todaySubmissions.size
+    val todayPendingCount = todaySubmissions.count { it.statusEnum == SubmissionStatus.PENDING }
+    val todayApprovedCount = todaySubmissions.count { it.statusEnum == SubmissionStatus.APPROVED }
+    val todayRejectedCount = todaySubmissions.count { it.statusEnum == SubmissionStatus.REJECTED }
+    val allTimeApprovedCount = remember(submissions) {
+        submissions.count { it.statusEnum == SubmissionStatus.APPROVED }
+    }
+    val todayEarned = remember(submissions, todayStartMillis) {
+        submissions.filter {
+            it.statusEnum == SubmissionStatus.APPROVED &&
+                (it.reviewedAt?.toDate()?.time ?: it.createdAt?.toDate()?.time ?: 0L) >= todayStartMillis
+        }.sumOf { it.calculatedReward }
+    }
+    val levelInfo = remember(allTimeApprovedCount, profile.totalCompletedWork, wallet.totalEarning) {
         CreatorLevelCalculator.evaluate(
-            approvedTasks = maxOf(approvedCount, profile.totalCompletedWork.toInt()),
+            approvedTasks = maxOf(allTimeApprovedCount, profile.totalCompletedWork.toInt()),
             totalEarnings = wallet.totalEarning
         )
     }
     val levelColor = creatorLevelColor(levelInfo.level)
-    val igReward = InstagramStoryRewardChart.rewardForFollowers(profile.verifiedFollowers)
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Surface(
-            shape = RoundedCornerShape(22.dp),
-            shadowElevation = 2.dp,
+            shape = RoundedCornerShape(24.dp),
+            shadowElevation = 6.dp,
+            border = BorderStroke(
+                1.dp,
+                Brush.linearGradient(
+                    listOf(
+                        com.example.ui.theme.VipGoldBright.copy(alpha = 0.65f),
+                        com.example.ui.theme.VipMagenta.copy(alpha = 0.5f),
+                        com.example.ui.theme.VipCyan.copy(alpha = 0.45f)
+                    )
+                )
+            ),
             modifier = Modifier.fillMaxWidth()
         ) {
             Box(
@@ -168,12 +236,17 @@ fun CreatorDashboardHeroCard(
                     .fillMaxWidth()
                     .background(
                         Brush.linearGradient(
-                            colors = listOf(BlueDeep, BluePrimary, InstagramPurple)
+                            colors = listOf(
+                                com.example.ui.theme.VipObsidian,
+                                com.example.ui.theme.VipObsidianMid,
+                                com.example.ui.theme.VipViolet,
+                                com.example.ui.theme.VipMagenta
+                            )
                         )
                     )
                     .padding(16.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -185,16 +258,17 @@ fun CreatorDashboardHeroCard(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
-                                    text = "Creator Studio",
+                                    text = "yteem VIP",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = Color.White.copy(alpha = 0.85f)
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = com.example.ui.theme.VipGoldBright
                                 )
                                 Surface(
                                     shape = RoundedCornerShape(99.dp),
                                     color = levelColor.copy(alpha = 0.92f)
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
@@ -210,7 +284,7 @@ fun CreatorDashboardHeroCard(
                             }
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = profile.fullName.ifBlank { "Creator" },
+                                text = profile.fullName.ifBlank { "Member" },
                                 style = MaterialTheme.typography.titleLarge,
                                 color = Color.White,
                                 fontWeight = FontWeight.Bold,
@@ -218,56 +292,9 @@ fun CreatorDashboardHeroCard(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = Color.White.copy(alpha = 0.16f),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable { onEditSocialHandles() }
-                                .testTag("creator_followers_chip")
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                horizontalAlignment = Alignment.End
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    if (profile.followersVerified) {
-                                        Icon(Icons.Filled.Verified, contentDescription = "Verified followers", tint = Color(0xFF4ADE80), modifier = Modifier.size(14.dp))
-                                    }
-                                    Text(
-                                        text = "${InstagramStoryRewardChart.formatFollowers(profile.verifiedFollowers)} Followers",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                                Text(
-                                    text = if (profile.followersVerified) "IG Story: ₹${CreatorLevelCalculator.formatInr(igReward)}" else "Tap to link socials",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White.copy(alpha = 0.85f)
-                                )
-                            }
-                        }
                     }
 
-                    // Level Progress Bar
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        LinearProgressIndicator(
-                            progress = { levelInfo.progressFraction },
-                            modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(99.dp)),
-                            color = Color(0xFFFBBF24),
-                            trackColor = Color.White.copy(alpha = 0.22f)
-                        )
-                        Text(
-                            text = levelInfo.nextRequirementHint,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.85f)
-                        )
-                    }
-
-                    // Earnings Strip
+                    // Earnings Strip with Today prominently highlighted
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = Color.White.copy(alpha = 0.14f)
@@ -276,9 +303,9 @@ fun CreatorDashboardHeroCard(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            HeroMoneyStat("Total Earned", "₹${CreatorLevelCalculator.formatInr(wallet.totalEarning)}")
+                            HeroMoneyStat("Today", "₹${CreatorLevelCalculator.formatInr(todayEarned)}")
                             HeroMoneyStat("Available", "₹${CreatorLevelCalculator.formatInr(wallet.availableBalance)}")
-                            HeroMoneyStat("Pending Pay", "₹${CreatorLevelCalculator.formatInr(wallet.pendingWithdrawal)}")
+                            HeroMoneyStat("Total", "₹${CreatorLevelCalculator.formatInr(wallet.totalEarning)}")
                         }
                     }
 
@@ -297,13 +324,13 @@ fun CreatorDashboardHeroCard(
                                 .testTag("creator_open_wallet_btn")
                         ) {
                             Row(
-                                modifier = Modifier.padding(vertical = 10.dp, horizontal = 10.dp),
+                                modifier = Modifier.padding(vertical = 9.dp, horizontal = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.Center
                             ) {
                                 Icon(Icons.Filled.AccountBalanceWallet, null, tint = BlueDeep, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Wallet & Payouts", style = MaterialTheme.typography.labelMedium, color = BlueDeep, fontWeight = FontWeight.Bold)
+                                Text("Wallet", style = MaterialTheme.typography.labelMedium, color = BlueDeep, fontWeight = FontWeight.Bold)
                             }
                         }
                         Surface(
@@ -317,13 +344,13 @@ fun CreatorDashboardHeroCard(
                                 .testTag("creator_open_support_btn")
                         ) {
                             Row(
-                                modifier = Modifier.padding(vertical = 10.dp, horizontal = 10.dp),
+                                modifier = Modifier.padding(vertical = 9.dp, horizontal = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.Center
                             ) {
                                 Icon(Icons.Filled.SupportAgent, null, tint = Color.White, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Help Desk", style = MaterialTheme.typography.labelMedium, color = Color.White, fontWeight = FontWeight.SemiBold)
+                                Text("Help", style = MaterialTheme.typography.labelMedium, color = Color.White, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -331,12 +358,32 @@ fun CreatorDashboardHeroCard(
             }
         }
 
-        // 4-Stat Task Counter Row
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            CompactStatChip("Total", "$totalCount", StatusInfo, Icons.Filled.TaskAlt, Modifier.weight(1f))
-            CompactStatChip("Pending", "$pendingCount", StatusWarning, Icons.Filled.HourglassTop, Modifier.weight(1f))
-            CompactStatChip("Approved", "$approvedCount", StatusSuccess, Icons.Filled.CheckCircle, Modifier.weight(1f))
-            CompactStatChip("Rejected", "$rejectedCount", StatusError, Icons.Filled.Close, Modifier.weight(1f))
+        // Today's 4-Stat Task Counter Row
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier.padding(horizontal = 2.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Today,
+                    contentDescription = "Today",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = "Today",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CompactStatChip("Total", "$todayTotalCount", StatusInfo, Icons.Filled.TaskAlt, Modifier.weight(1f))
+                CompactStatChip("Pending", "$todayPendingCount", StatusWarning, Icons.Filled.HourglassTop, Modifier.weight(1f))
+                CompactStatChip("Approved", "$todayApprovedCount", StatusSuccess, Icons.Filled.CheckCircle, Modifier.weight(1f))
+                CompactStatChip("Rejected", "$todayRejectedCount", StatusError, Icons.Filled.Close, Modifier.weight(1f))
+            }
         }
     }
 }
@@ -393,7 +440,9 @@ fun CreatorCampaignCard(
     campaign: TaskCampaign,
     profile: UserProfile,
     mySubmission: TaskSubmission?,
+    isBusy: Boolean,
     onSubmitClick: () -> Unit,
+    onClaimReward: (TaskSubmission) -> Unit,
     onShowRewardChart: () -> Unit,
     onShowToast: (String) -> Unit
 ) {
@@ -424,14 +473,16 @@ fun CreatorCampaignCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Surface(shape = CircleShape, color = Color.White.copy(alpha = 0.22f)) {
-                            Icon(
-                                imageVector = platformIcon(platform),
-                                contentDescription = platform.displayName,
-                                tint = Color.White,
-                                modifier = Modifier.padding(6.dp).size(18.dp)
-                            )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color.White,
+                            shadowElevation = 2.dp,
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(4.dp)) {
+                                PlatformBrandIcon(platform = platform, size = 24.dp)
+                            }
                         }
                         Column {
                             Text(
@@ -467,7 +518,7 @@ fun CreatorCampaignCard(
                                 color = StatusSuccess
                             )
                             Text(
-                                text = if (campaign.isIgStoryChart) "Your Tier" else if (platform == TaskPlatform.YOUTUBE) "Genuine Views" else "Reward",
+                                text = if (platform == TaskPlatform.YOUTUBE) "Views" else "Reward",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -476,8 +527,8 @@ fun CreatorCampaignCard(
                 }
             }
 
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(campaign.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(campaign.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
 
                 if (campaign.instructions.isNotBlank()) {
                     Text(
@@ -487,105 +538,102 @@ fun CreatorCampaignCard(
                     )
                 }
 
-                // Policy / Category Guidance Chip
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = accent.copy(alpha = 0.08f)
-                ) {
-                    Text(
-                        text = when {
-                            platform == TaskPlatform.YOUTUBE -> "Original YouTube video required. Genuine, policy-compliant views only — fake views are rejected."
-                            category == TaskCategory.STORY_TASK -> "Post the provided video to your ${platform.displayName} Story, then paste your live Story link below."
-                            else -> "Create & publish your original ${platform.displayName} Reel, then submit only the live Reel link."
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = accent,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp)
-                    )
-                }
-
-                // Provided Video Link (for Story Tasks or reference links)
-                if (!campaign.videoUrl.isNullOrBlank()) {
-                    OutlinedButton(
-                        onClick = { openExternalLinkSafe(context, campaign.videoUrl, onShowToast) },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
+                // Story Video Button OR Compact Original Video Tag
+                if (category == TaskCategory.STORY_TASK) {
+                    if (!campaign.videoUrl.isNullOrBlank()) {
+                        OutlinedButton(
+                            onClick = { openExternalLinkSafe(context, campaign.videoUrl, onShowToast) },
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.2.dp, accent),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Filled.VideoLibrary, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Watch / Download Story Video", color = accent, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = accent.copy(alpha = 0.09f)
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Open Provided Story Video / Asset", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.Filled.Videocam, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = if (platform == TaskPlatform.YOUTUBE) "Original YouTube Video · Genuine Views"
+                                else "Original ${platform.displayName} Reel",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = accent
+                            )
+                        }
+                    }
+                    if (!campaign.videoUrl.isNullOrBlank()) {
+                        OutlinedButton(
+                            onClick = { openExternalLinkSafe(context, campaign.videoUrl, onShowToast) },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Reference Video", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                 }
 
-                // Meta Row: Deadline + Follower Chart Shortcut
+                // Deadline Pill + Chart link
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = if (campaign.deadlineAt != null) "Deadline: $countdown" else "Open Campaign",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (isOverdue && campaign.deadlineAt != null) StatusError else MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = FontWeight.Medium
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(99.dp),
+                        color = if (isOverdue && campaign.deadlineAt != null) StatusError.copy(alpha = 0.12f)
+                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.Schedule,
+                                contentDescription = "Deadline",
+                                tint = if (isOverdue && campaign.deadlineAt != null) StatusError else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = if (campaign.deadlineAt != null) countdown else "Open",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isOverdue && campaign.deadlineAt != null) StatusError else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
                     if (campaign.isIgStoryChart) {
                         Text(
-                            text = "View Follower Reward Chart",
+                            text = "Reward Chart →",
                             style = MaterialTheme.typography.labelMedium,
                             color = InstagramPink,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.ExtraBold,
                             modifier = Modifier.clickable { onShowRewardChart() }
                         )
                     }
                 }
 
-                // Submission Status Banner OR Submit Link Button
+                // Submission Status + Live 5-Hour Countdown + One-Time Claim Reward
                 if (mySubmission != null) {
-                    val tone = when (mySubmission.statusEnum) {
-                        SubmissionStatus.APPROVED -> BadgeTone.SUCCESS
-                        SubmissionStatus.REJECTED -> BadgeTone.ERROR
-                        SubmissionStatus.PENDING -> BadgeTone.WARNING
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = when (mySubmission.statusEnum) {
-                            SubmissionStatus.APPROVED -> StatusSuccess.copy(alpha = 0.1f)
-                            SubmissionStatus.REJECTED -> StatusError.copy(alpha = 0.1f)
-                            SubmissionStatus.PENDING -> StatusWarning.copy(alpha = 0.1f)
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    MemberCodeBadge(mySubmission.submissionCode)
-                                    StatusPill(mySubmission.status, tone)
-                                }
-                                if (mySubmission.calculatedReward > 0L) {
-                                    Text(
-                                        text = if (mySubmission.statusEnum == SubmissionStatus.APPROVED) "+₹${CreatorLevelCalculator.formatInr(mySubmission.calculatedReward)} Credited"
-                                        else "Est. ₹${CreatorLevelCalculator.formatInr(mySubmission.calculatedReward)}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontFamily = JetBrainsMonoFamily,
-                                        color = if (mySubmission.statusEnum == SubmissionStatus.APPROVED) StatusSuccess else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-                            if (!mySubmission.rejectionReason.isNullOrBlank()) {
-                                Text(
-                                    text = "Rejection Reason: ${mySubmission.rejectionReason}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = StatusError
-                                )
-                            }
-                        }
-                    }
+                    SubmissionTimerAndClaimBlock(
+                        submission = mySubmission,
+                        isBusy = isBusy,
+                        onClaimReward = onClaimReward,
+                        onShowToast = onShowToast
+                    )
                 }
 
                 if (mySubmission == null || mySubmission.statusEnum == SubmissionStatus.REJECTED) {
@@ -594,14 +642,219 @@ fun CreatorCampaignCard(
                         enabled = !(isOverdue && campaign.deadlineAt != null),
                         colors = ButtonDefaults.buttonColors(containerColor = accent),
                         shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth().testTag("submit_campaign_btn_${campaign.campaignCode}")
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("submit_campaign_btn_${campaign.campaignCode}")
                     ) {
                         Icon(Icons.Filled.Link, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = if (mySubmission?.statusEnum == SubmissionStatus.REJECTED) "Submit New Link" else "Submit Task Link (No Screenshot)",
+                            text = if (mySubmission?.statusEnum == SubmissionStatus.REJECTED) "Submit New Link" else "Submit Link",
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SubmissionTimerAndClaimBlock(
+    submission: TaskSubmission,
+    isBusy: Boolean,
+    onClaimReward: (TaskSubmission) -> Unit,
+    onShowToast: (String) -> Unit,
+    showSubmissionHeader: Boolean = true
+) {
+    val unlockAtMs = remember(submission.id, submission.claimUnlockAt, submission.createdAt) {
+        submission.effectiveClaimUnlockMillis()
+    }
+    var remainingMs by remember(submission.id, unlockAtMs) {
+        mutableLongStateOf((unlockAtMs - ServerClock.currentTimeMillis()).coerceAtLeast(0L))
+    }
+
+    LaunchedEffect(submission.id, unlockAtMs, submission.status, submission.rewardClaimed) {
+        if (submission.statusEnum == SubmissionStatus.REJECTED || submission.rewardClaimed) {
+            remainingMs = 0L
+            return@LaunchedEffect
+        }
+        while (true) {
+            val left = (unlockAtMs - ServerClock.currentTimeMillis()).coerceAtLeast(0L)
+            remainingMs = left
+            if (left <= 0L) break
+            delay(1000L)
+        }
+    }
+
+    val tone = when {
+        submission.statusEnum == SubmissionStatus.REJECTED -> BadgeTone.ERROR
+        submission.statusEnum == SubmissionStatus.APPROVED -> BadgeTone.SUCCESS
+        else -> BadgeTone.WARNING
+    }
+    val statusDisplayLabel = when {
+        submission.statusEnum == SubmissionStatus.REJECTED -> "REJECTED"
+        submission.statusEnum == SubmissionStatus.APPROVED && submission.rewardClaimed -> "REWARD CLAIMED"
+        submission.statusEnum == SubmissionStatus.APPROVED -> "APPROVED"
+        else -> "PENDING VERIFICATION"
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = when {
+            submission.statusEnum == SubmissionStatus.REJECTED -> StatusError.copy(alpha = 0.10f)
+            submission.statusEnum == SubmissionStatus.APPROVED -> StatusSuccess.copy(alpha = 0.10f)
+            else -> StatusWarning.copy(alpha = 0.11f)
+        },
+        border = BorderStroke(
+            width = 1.dp,
+            color = when {
+                submission.statusEnum == SubmissionStatus.REJECTED -> StatusError.copy(alpha = 0.28f)
+                submission.statusEnum == SubmissionStatus.APPROVED -> StatusSuccess.copy(alpha = 0.30f)
+                else -> StatusWarning.copy(alpha = 0.32f)
+            }
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (showSubmissionHeader) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        MemberCodeBadge("ID: ${submission.submissionCode}")
+                        StatusPill(statusDisplayLabel, tone)
+                    }
+                    if (submission.calculatedReward > 0L) {
+                        Text(
+                            text = if (submission.rewardClaimed) "+₹${CreatorLevelCalculator.formatInr(submission.calculatedReward)}"
+                            else "₹${CreatorLevelCalculator.formatInr(submission.calculatedReward)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontFamily = JetBrainsMonoFamily,
+                            color = if (submission.statusEnum == SubmissionStatus.APPROVED) StatusSuccess else MaterialTheme.colorScheme.onSurfaceVariant,
                             fontWeight = FontWeight.Bold
                         )
+                    }
+                }
+            }
+
+            when {
+                // REJECTED: No countdown, no Claim Reward button
+                submission.statusEnum == SubmissionStatus.REJECTED -> {
+                    if (!submission.rejectionReason.isNullOrBlank()) {
+                        Text(
+                            text = "Reason: ${submission.rejectionReason}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StatusError,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
+                // APPROVED & ALREADY CLAIMED (strictly one-time per submission)
+                submission.statusEnum == SubmissionStatus.APPROVED && submission.rewardClaimed -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = StatusSuccess, modifier = Modifier.size(18.dp))
+                        Text(
+                            text = "₹${CreatorLevelCalculator.formatInr(submission.calculatedReward)} credited to Wallet",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = StatusSuccess,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                // COUNTDOWN RUNNING (05:00:00 -> 00:00:01)
+                remainingMs > 0L -> {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    Icons.Filled.Timer,
+                                    contentDescription = "Countdown",
+                                    tint = if (submission.statusEnum == SubmissionStatus.APPROVED) StatusSuccess else VipViolet,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = if (submission.statusEnum == SubmissionStatus.APPROVED) "Approved · Claim in"
+                                    else "Claim Reward in",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Text(
+                                text = formatCountdownHms(remainingMs),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontFamily = JetBrainsMonoFamily,
+                                fontWeight = FontWeight.Black,
+                                color = if (submission.statusEnum == SubmissionStatus.APPROVED) StatusSuccess else VipViolet,
+                                modifier = Modifier.testTag("claim_countdown_${submission.submissionCode}")
+                            )
+                        }
+                    }
+                }
+
+                // COUNTDOWN COMPLETED (00:00:00) -> Show "Claim Reward" Button
+                else -> {
+                    val isApproved = submission.statusEnum == SubmissionStatus.APPROVED
+                    if (isApproved) {
+                        Button(
+                            onClick = { onClaimReward(submission) },
+                            enabled = !isBusy,
+                            colors = ButtonDefaults.buttonColors(containerColor = StatusSuccess),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp)
+                                .testTag("claim_reward_btn_${submission.submissionCode}")
+                        ) {
+                            Icon(Icons.Filled.AccountBalanceWallet, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Claim Reward · ₹${CreatorLevelCalculator.formatInr(submission.calculatedReward)}",
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = {
+                                onShowToast("Pending verification. Reward credits only after approval.")
+                            },
+                            border = BorderStroke(1.2.dp, StatusWarning),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp)
+                                .testTag("claim_reward_pending_btn_${submission.submissionCode}")
+                        ) {
+                            Icon(Icons.Filled.HourglassTop, contentDescription = null, tint = StatusWarning, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Claim Reward (Awaiting Approval)",
+                                color = StatusWarning,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
             }
@@ -615,10 +868,11 @@ fun SubmitTaskLinkDialog(
     profile: UserProfile,
     existingSubmissions: List<TaskSubmission>,
     isBusy: Boolean,
+    submittedReceipt: SubmissionReceipt?,
     onSubmit: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var link by remember { mutableStateOf("") }
+    var link by remember(campaign.id) { mutableStateOf("") }
     val normalized = remember(link) { TaskLinkValidator.normalizeLink(link) }
     val domainError = remember(link, campaign.platformEnum) {
         if (link.isBlank()) null else TaskLinkValidator.validatePlatformLink(campaign.platformEnum, link)
@@ -629,13 +883,96 @@ fun SubmitTaskLinkDialog(
         }
     }
     val expectedReward = campaign.displayRewardFor(profile.verifiedFollowers)
+    val accent = platformAccentColor(campaign.platformEnum)
+
+    if (submittedReceipt != null) {
+        var receiptRemainingMs by remember(submittedReceipt.id, submittedReceipt.claimUnlockAtMillis) {
+            mutableLongStateOf((submittedReceipt.claimUnlockAtMillis - ServerClock.currentTimeMillis()).coerceAtLeast(0L))
+        }
+        LaunchedEffect(submittedReceipt.id, submittedReceipt.claimUnlockAtMillis) {
+            while (true) {
+                val left = (submittedReceipt.claimUnlockAtMillis - ServerClock.currentTimeMillis()).coerceAtLeast(0L)
+                receiptRemainingMs = left
+                if (left <= 0L) break
+                delay(1000L)
+            }
+        }
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = StatusSuccess)
+                    Text("Submitted!", fontWeight = FontWeight.ExtraBold)
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Submission ID", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        MemberCodeBadge(submittedReceipt.submissionCode)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Status", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        StatusPill("PENDING VERIFICATION", BadgeTone.WARNING)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        PlatformBrandIcon(platform = submittedReceipt.platform, size = 20.dp)
+                        Text(
+                            text = "${submittedReceipt.platform.displayName} · ${submittedReceipt.category.displayName}",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = VipViolet.copy(alpha = 0.10f),
+                        border = BorderStroke(1.dp, VipViolet.copy(alpha = 0.30f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text("Claim Reward Countdown", style = MaterialTheme.typography.labelMedium, color = VipViolet, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = formatCountdownHms(receiptRemainingMs),
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontFamily = JetBrainsMonoFamily,
+                                fontWeight = FontWeight.Black,
+                                color = VipViolet
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = onDismiss,
+                    colors = ButtonDefaults.buttonColors(containerColor = StatusSuccess),
+                    modifier = Modifier.testTag("submission_receipt_done_btn")
+                ) {
+                    Text("Done", fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+        return
+    }
 
     AlertDialog(
         onDismissRequest = { if (!isBusy) onDismiss() },
         title = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(platformIcon(campaign.platformEnum), contentDescription = null, tint = platformAccentColor(campaign.platformEnum))
-                Text("Submit ${campaign.platformEnum.displayName} Link")
+                PlatformBrandIcon(platform = campaign.platformEnum, size = 26.dp)
+                Text("Submit Task Link", fontWeight = FontWeight.ExtraBold)
             }
         },
         text = {
@@ -643,40 +980,73 @@ fun SubmitTaskLinkDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(campaign.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                // Auto-filled Platform & Task Type (read-only from selected task)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = accent.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            PlatformBrandIcon(platform = campaign.platformEnum, size = 16.dp)
+                            Text(
+                                text = campaign.platformEnum.displayName,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = accent
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant
+                    ) {
                         Text(
-                            text = "Estimated Reward: ₹${CreatorLevelCalculator.formatInr(expectedReward)}",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = StatusSuccess,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = if (campaign.isIgStoryChart) {
-                                "Based on your verified followers (${InstagramStoryRewardChart.formatFollowers(profile.verifiedFollowers)}). Reward credits to wallet after team approval."
-                            } else {
-                                "Link-only submission — no screenshot required. Reward credits to your wallet after team verification."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = campaign.categoryEnum.displayName,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                         )
                     }
                 }
 
+                Text(campaign.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                if (campaign.platformEnum != TaskPlatform.INSTAGRAM && expectedReward > 0L) {
+                    Text(
+                        text = "Reward: ₹${CreatorLevelCalculator.formatInr(expectedReward)}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = StatusSuccess,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                // ONLY Published Story / Reel / Video Link (NO Profile Link, NO Screenshot Upload)
                 OutlinedTextField(
                     value = link,
                     onValueChange = { link = it },
-                    label = { Text("Paste Live ${campaign.platformEnum.displayName} URL *") },
+                    label = {
+                        Text(
+                            when (campaign.categoryEnum) {
+                                TaskCategory.STORY_TASK -> "Published Story Link *"
+                                TaskCategory.REEL_TASK -> "Published Reel Link *"
+                                TaskCategory.VIDEO_TASK -> "Published Video Link *"
+                            }
+                        )
+                    },
                     placeholder = {
                         Text(
                             when (campaign.platformEnum) {
                                 TaskPlatform.YOUTUBE -> "https://youtube.com/watch?v=..."
-                                TaskPlatform.INSTAGRAM -> "https://instagram.com/stories/..."
-                                TaskPlatform.FACEBOOK -> "https://facebook.com/reel/..."
+                                TaskPlatform.INSTAGRAM -> "https://instagram.com/..."
+                                TaskPlatform.FACEBOOK -> "https://facebook.com/..."
                             }
                         )
                     },
@@ -684,9 +1054,9 @@ fun SubmitTaskLinkDialog(
                     isError = domainError != null || isDuplicateLocal,
                     supportingText = {
                         when {
-                            isDuplicateLocal -> Text("Duplicate link detected — you already submitted this URL.", color = StatusError)
+                            isDuplicateLocal -> Text("Duplicate link", color = StatusError)
                             domainError != null -> Text(domainError, color = StatusError)
-                            else -> Text("Duplicate links are automatically blocked.")
+                            else -> Text("5h Claim countdown starts on submit")
                         }
                     },
                     singleLine = true,
@@ -696,7 +1066,7 @@ fun SubmitTaskLinkDialog(
                 AnimatedVisibility(visible = isBusy) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Text("Verifying & submitting link...", style = MaterialTheme.typography.labelSmall)
+                        Text("Submitting...", style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
@@ -705,10 +1075,10 @@ fun SubmitTaskLinkDialog(
             Button(
                 onClick = { onSubmit(link.trim()) },
                 enabled = !isBusy && link.isNotBlank() && domainError == null && !isDuplicateLocal,
-                colors = ButtonDefaults.buttonColors(containerColor = platformAccentColor(campaign.platformEnum)),
+                colors = ButtonDefaults.buttonColors(containerColor = accent),
                 modifier = Modifier.testTag("confirm_submit_link_btn")
             ) {
-                Text("Submit Link")
+                Text("Submit for Verification", fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
@@ -719,25 +1089,14 @@ fun SubmitTaskLinkDialog(
 
 @Composable
 fun InstagramRewardChartCard(verifiedFollowers: Long, followersVerified: Boolean) {
-    val activeTier = remember(verifiedFollowers) { InstagramStoryRewardChart.tierForFollowers(verifiedFollowers) }
     SectionCard {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = InstagramPink)
-                Column {
-                    Text("Instagram Story Reward Chart", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text(
-                        text = if (followersVerified) "Your verified tier (${InstagramStoryRewardChart.formatFollowers(verifiedFollowers)}) is highlighted"
-                        else "Based on verified followers & team approval",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
+            Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = InstagramPink)
+            Text("Instagram Story Reward Chart", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         }
         Spacer(Modifier.height(10.dp))
         Surface(
@@ -754,36 +1113,23 @@ fun InstagramRewardChartCard(verifiedFollowers: Long, followersVerified: Boolean
         }
         Spacer(Modifier.height(4.dp))
         InstagramStoryRewardChart.tiers.forEachIndexed { idx, tier ->
-            val isMine = tier.label == activeTier.label
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = if (isMine) StatusSuccess.copy(alpha = 0.12f) else Color.Transparent,
-                border = if (isMine) BorderStroke(1.dp, StatusSuccess.copy(alpha = 0.4f)) else null,
-                modifier = Modifier.fillMaxWidth()
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = tier.label,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = if (isMine) FontWeight.Bold else FontWeight.Medium
-                        )
-                        if (isMine) {
-                            StatusPill("YOUR TIER", BadgeTone.SUCCESS)
-                        }
-                    }
-                    Text(
-                        text = "₹${CreatorLevelCalculator.formatInr(tier.rewardInr)}",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontFamily = JetBrainsMonoFamily,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isMine) StatusSuccess else MaterialTheme.colorScheme.onSurface
-                    )
-                }
+                Text(
+                    text = tier.label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = "₹${CreatorLevelCalculator.formatInr(tier.rewardInr)}",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontFamily = JetBrainsMonoFamily,
+                    fontWeight = FontWeight.Bold,
+                    color = StatusSuccess
+                )
             }
             if (idx < InstagramStoryRewardChart.tiers.lastIndex) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.18f))

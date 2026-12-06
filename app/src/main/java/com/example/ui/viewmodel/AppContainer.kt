@@ -10,7 +10,7 @@ import com.example.data.repository.UserAndSettingsRepository
 import com.example.data.repository.WalletRepository
 import com.example.data.repository.WorkRepository
 
-class AppContainer(appContext: Context) {
+class AppContainer private constructor(appContext: Context) {
     val sessionStore = SessionStore(appContext)
     val supabaseClient = SupabaseRestClient(sessionStore)
     val userRepo = UserAndSettingsRepository(supabaseClient)
@@ -19,4 +19,15 @@ class AppContainer(appContext: Context) {
     val workRepo = WorkRepository(supabaseClient)
     val walletRepo = WalletRepository(supabaseClient)
     val themePreferences = ThemePreferences(appContext)
+
+    companion object {
+        @Volatile
+        private var instance: AppContainer? = null
+
+        fun getInstance(context: Context): AppContainer {
+            return instance ?: synchronized(this) {
+                instance ?: AppContainer(context.applicationContext).also { instance = it }
+            }
+        }
+    }
 }

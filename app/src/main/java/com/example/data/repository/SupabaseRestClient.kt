@@ -22,6 +22,19 @@ class SupabaseException(
     override val message: String
 ) : Exception(message)
 
+object ServerClock {
+    @Volatile
+    private var offsetMs: Long = 0L
+
+    fun syncFromServerEpoch(serverEpochMs: Long) {
+        if (serverEpochMs > 1_600_000_000_000L) {
+            offsetMs = serverEpochMs - System.currentTimeMillis()
+        }
+    }
+
+    fun currentTimeMillis(): Long = System.currentTimeMillis() + offsetMs
+}
+
 /**
  * Lightweight HTTPS PostgREST + RPC client for Supabase Postgres.
  * Supports both legacy JWT anon keys (eyJ...) and new publishable keys (sb_publishable_...).
@@ -257,6 +270,10 @@ class SupabaseRestClient(
             }
 
             val code = conn.responseCode
+            val serverDate = conn.date
+            if (serverDate > 0L) {
+                ServerClock.syncFromServerEpoch(serverDate)
+            }
             if (code in 200..299) {
                 conn.inputStream?.bufferedReader()?.use { it.readText() }.orEmpty()
             } else {

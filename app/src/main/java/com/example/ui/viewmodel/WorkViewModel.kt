@@ -6,6 +6,7 @@ import com.example.data.model.AppTimestamp
 import com.example.data.model.CreatorContactStatus
 import com.example.data.model.CreatorRecord
 import com.example.data.model.PersonalNote
+import com.example.data.model.SubmissionReceipt
 import com.example.data.model.TargetPeriod
 import com.example.data.model.TargetScope
 import com.example.data.model.TaskCampaign
@@ -48,7 +49,7 @@ class WorkViewModel(
     @OptIn(ExperimentalCoroutinesApi::class)
     val campaigns: StateFlow<UiState<List<TaskCampaign>>> = _isAdminMode
         .flatMapLatest { isAdmin ->
-            workRepo.observeCampaigns(isAdmin).asUiState("Failed to load creator tasks")
+            workRepo.observeCampaigns(isAdmin).asUiState("Failed to load tasks")
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(0L), UiState.Loading)
 
@@ -279,16 +280,57 @@ class WorkViewModel(
 
     // --- ADVANCED CREATOR TASK CAMPAIGNS & SUBMISSIONS ---
 
-    fun submitCampaignLink(campaign: TaskCampaign, rawLink: String, onDone: () -> Unit) {
+    fun submitCampaignLink(
+        campaign: TaskCampaign,
+        rawLink: String,
+        onSubmitted: (SubmissionReceipt) -> Unit
+    ) {
         viewModelScope.launch {
             _isBusy.value = true
             try {
                 workRepo.submitCampaignLink(campaign, rawLink)
-                    .onSuccess { code ->
-                        _events.tryEmit("Link submitted ($code)! Review is pending.")
-                        onDone()
+                    .onSuccess { receipt ->
+                        _events.tryEmit("Submitted ${receipt.submissionCode} · 05:00:00 timer started")
+                        onSubmitted(receipt)
                     }
                     .onFailure { _events.tryEmit(extractFirestoreMessage(it, "Submission failed")) }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun submitDirectTask(
+        platform: TaskPlatform,
+        category: TaskCategory,
+        selectedCampaign: TaskCampaign?,
+        rawLink: String,
+        onSubmitted: (SubmissionReceipt) -> Unit
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                workRepo.submitDirectTask(platform, category, selectedCampaign, rawLink)
+                    .onSuccess { receipt ->
+                        _events.tryEmit("Submitted ${receipt.submissionCode} · 05:00:00 timer started")
+                        onSubmitted(receipt)
+                    }
+                    .onFailure { _events.tryEmit(extractFirestoreMessage(it, "Submission failed")) }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun claimSubmissionReward(submission: TaskSubmission) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                workRepo.claimSubmissionReward(submission.id)
+                    .onSuccess { reward ->
+                        _events.tryEmit("₹$reward credited to your Wallet (${submission.submissionCode})!")
+                    }
+                    .onFailure { _events.tryEmit(extractFirestoreMessage(it, "Unable to claim reward")) }
             } finally {
                 _isBusy.value = false
             }
@@ -322,7 +364,7 @@ class WorkViewModel(
             try {
                 workRepo.updateCreatorSocialLinks(currentUserId, instagramHandle, youtubeUrl, facebookUrl)
                     .onSuccess {
-                        _events.tryEmit("Creator social links saved!")
+                        _events.tryEmit("Social links saved!")
                         onDone()
                     }
                     .onFailure { _events.tryEmit(extractFirestoreMessage(it, "Could not update social links")) }
@@ -394,7 +436,7 @@ class WorkViewModel(
                 workRepo.adminReviewSubmission(submission.id, approve, finalReward, remarks, rejectionReason)
                     .onSuccess {
                         _events.tryEmit(
-                            if (approve) "Approved ${submission.submissionCode} & credited ₹${finalReward ?: submission.calculatedReward}"
+                            if (approve) "Approved ${submission.submissionCode} (₹${finalReward ?: submission.calculatedReward} ready to claim)"
                             else "Rejected ${submission.submissionCode}"
                         )
                         onDone()
