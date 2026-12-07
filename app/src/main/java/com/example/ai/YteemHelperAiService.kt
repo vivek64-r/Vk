@@ -262,7 +262,7 @@ class YteemHelperAiService(
         return ensured
             ?: runCatching { FirebaseApp.getInstance() }.getOrNull()
             ?: throw IllegalStateException(
-                "AI key missing hai. AI Studio ke Secrets panel mein GEMINI_API_KEY add karke naya APK download karein."
+                "AI key missing hai (${GeminiDirectRestClient.diagnosticStatus()}). AI Studio Secrets mein GEMINI_API_KEY set karke naya APK download karein."
             )
     }
 

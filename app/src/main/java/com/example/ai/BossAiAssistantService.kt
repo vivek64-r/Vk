@@ -212,7 +212,7 @@ Rules:
         return ensured
             ?: runCatching { FirebaseApp.getInstance() }.getOrNull()
             ?: throw IllegalStateException(
-                "Boss AI key missing hai. AI Studio ke Secrets panel mein GEMINI_API_KEY add karke naya APK download karein."
+                "Boss AI key missing hai (${GeminiDirectRestClient.diagnosticStatus()}). AI Studio Secrets mein GEMINI_API_KEY set karke naya APK download karein."
             )
     }
 

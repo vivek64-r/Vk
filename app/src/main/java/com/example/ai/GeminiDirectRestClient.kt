@@ -88,6 +88,18 @@ object GeminiDirectRestClient {
     fun isVertexExpressKey(rawKey: String = BuildConfig.GEMINI_API_KEY): Boolean =
         resolvedApiKey(rawKey).startsWith("AQ.")
 
+    fun diagnosticStatus(rawKey: String = BuildConfig.GEMINI_API_KEY): String {
+        val key = resolvedApiKey(rawKey)
+        val buildTag = if (BuildConfig.DEBUG) "debug" else "release"
+        val keyState = when {
+            key.isEmpty() -> "EMPTY"
+            key.uppercase().let { it.contains("PLACEHOLDER") || it.contains("YOUR_") || it.contains("DEFAULT_VALUE") } -> "PLACEHOLDER"
+            key.length < 16 -> "SHORT"
+            else -> "READY"
+        }
+        return "$buildTag/$keyState"
+    }
+
     internal fun buildEndpointUrl(modelName: String, apiKey: String = ""): String {
         val base = if (isVertexExpressKey(apiKey)) VERTEX_EXPRESS_BASE_URL else GEMINI_DEV_BASE_URL
         return "$base/${modelName.trim()}:generateContent"
