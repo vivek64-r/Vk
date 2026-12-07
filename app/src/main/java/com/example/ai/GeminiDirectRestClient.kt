@@ -1,0 +1,281 @@
+package com.example.ai
+
+import com.example.BuildConfig
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+
+class GeminiHttpException(
+    val httpCode: Int,
+    override val message: String
+) : IOException("Gemini API HTTP $httpCode: $message")
+
+/**
+ * Lightweight OpenAPI-style JSON schema builder matching Gemini REST v1beta `responseSchema`.
+ */
+object GeminiJsonSchema {
+    fun obj(
+        properties: Map<String, JSONObject>,
+        optionalProperties: List<String> = emptyList(),
+        description: String? = null
+    ): JSONObject = JSONObject().apply {
+        put("type", "OBJECT")
+        if (!description.isNullOrBlank()) put("description", description)
+        val propsObj = JSONObject()
+        properties.forEach { (k, v) -> propsObj.put(k, v) }
+        put("properties", propsObj)
+        val optionalSet = optionalProperties.toSet()
+        val requiredKeys = properties.keys.filter { it !in optionalSet }
+        if (requiredKeys.isNotEmpty()) {
+            put("required", JSONArray(requiredKeys))
+        }
+    }
+
+    fun string(description: String? = null): JSONObject = JSONObject().apply {
+        put("type", "STRING")
+        if (!description.isNullOrBlank()) put("description", description)
+    }
+
+    fun enumeration(values: List<String>, description: String? = null): JSONObject = JSONObject().apply {
+        put("type", "STRING")
+        put("enum", JSONArray(values))
+        if (!description.isNullOrBlank()) put("description", description)
+    }
+
+    fun boolean(description: String? = null): JSONObject = JSONObject().apply {
+        put("type", "BOOLEAN")
+        if (!description.isNullOrBlank()) put("description", description)
+    }
+
+    fun integer(description: String? = null): JSONObject = JSONObject().apply {
+        put("type", "INTEGER")
+        if (!description.isNullOrBlank()) put("description", description)
+    }
+
+    fun array(items: JSONObject, description: String? = null): JSONObject = JSONObject().apply {
+        put("type", "ARRAY")
+        put("items", items)
+        if (!description.isNullOrBlank()) put("description", description)
+    }
+}
+
+/**
+ * Direct Gemini REST API client powered by [BuildConfig.GEMINI_API_KEY] (configured via
+ * AI Studio Secrets panel -> `.env`). Enables AI chat and Boss AI Assistant to work reliably
+ * in standalone downloaded APKs even when Firebase `google-services.json` is not bundled.
+ */
+object GeminiDirectRestClient {
+
+    private const val BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+
+    fun resolvedApiKey(rawKey: String = BuildConfig.GEMINI_API_KEY): String = rawKey.trim()
+
+    fun isConfigured(rawKey: String = BuildConfig.GEMINI_API_KEY): Boolean {
+        val key = resolvedApiKey(rawKey)
+        if (key.length < 16) return false
+        val upper = key.uppercase()
+        if (upper.contains("PLACEHOLDER") || upper.contains("YOUR_") || upper.contains("DEFAULT_VALUE")) {
+            return false
+        }
+        return true
+    }
+
+    internal fun buildEndpointUrl(modelName: String): String =
+        "$BASE_URL/${modelName.trim()}:generateContent"
+
+    internal fun buildRequestBody(
+        systemPrompt: String,
+        userPrompt: String,
+        temperature: Float,
+        maxOutputTokens: Int,
+        responseSchema: JSONObject?,
+        thinkingLevel: String?
+    ): String {
+        val generationConfig = JSONObject().apply {
+            put("temperature", temperature.toDouble())
+            put("maxOutputTokens", maxOutputTokens)
+            put("responseMimeType", "application/json")
+            if (responseSchema != null) {
+                put("responseSchema", responseSchema)
+            }
+            if (!thinkingLevel.isNullOrBlank()) {
+                put(
+                    "thinkingConfig",
+                    JSONObject().put("thinkingLevel", thinkingLevel.trim().uppercase())
+                )
+            }
+        }
+
+        val root = JSONObject().apply {
+            if (systemPrompt.isNotBlank()) {
+                put(
+                    "system_instruction",
+                    JSONObject().put(
+                        "parts",
+                        JSONArray().put(JSONObject().put("text", systemPrompt))
+                    )
+                )
+            }
+            put(
+                "contents",
+                JSONArray().put(
+                    JSONObject().apply {
+                        put("role", "user")
+                        put("parts", JSONArray().put(JSONObject().put("text", userPrompt)))
+                    }
+                )
+            )
+            put("generationConfig", generationConfig)
+        }
+        return root.toString()
+    }
+
+    internal fun extractTextFromResponse(rawBody: String): String {
+        val root = JSONObject(rawBody)
+        val candidates = root.optJSONArray("candidates")
+            ?: throw IOException("No response candidates returned by Gemini API.")
+        val first = candidates.optJSONObject(0)
+            ?: throw IOException("Empty candidate in Gemini API response.")
+        val content = first.optJSONObject("content")
+            ?: throw IOException("Missing content block in Gemini API response.")
+        val parts = content.optJSONArray("parts")
+            ?: throw IOException("Missing response parts in Gemini API response.")
+
+        val sb = StringBuilder()
+        for (i in 0 until parts.length()) {
+            val part = parts.optJSONObject(i) ?: continue
+            // Skip internal reasoning/thought chunks emitted by thinking-enabled models
+            if (part.optBoolean("thought", false)) continue
+            val text = part.optString("text", "")
+            if (text.isNotEmpty()) sb.append(text)
+        }
+        val result = sb.toString().trim()
+        if (result.isBlank()) {
+            throw IOException("Empty text response received from Gemini API.")
+        }
+        return result
+    }
+
+    internal fun extractErrorMessage(httpCode: Int, rawErrorBody: String?): String {
+        if (!rawErrorBody.isNullOrBlank()) {
+            val parsed = runCatching {
+                JSONObject(rawErrorBody).optJSONObject("error")?.optString("message", "").orEmpty()
+            }.getOrNull()
+            if (!parsed.isNullOrBlank()) return parsed.trim()
+        }
+        return when (httpCode) {
+            400 -> "Invalid AI request configuration."
+            401, 403 -> "Invalid or unauthorized Gemini API key. Check GEMINI_API_KEY in Secrets."
+            404 -> "Selected Gemini model was not found for this API key."
+            429 -> "Gemini API quota/rate limit reached. Please retry shortly."
+            503, 504 -> "Gemini AI server is temporarily busy."
+            else -> "HTTP error $httpCode from Gemini API."
+        }
+    }
+
+    suspend fun generateStructuredJson(
+        modelName: String,
+        systemPrompt: String,
+        userPrompt: String,
+        temperature: Float,
+        maxOutputTokens: Int,
+        responseSchema: JSONObject?,
+        thinkingLevel: String?,
+        timeoutMs: Long,
+        apiKey: String = BuildConfig.GEMINI_API_KEY
+    ): String = withContext(Dispatchers.IO) {
+        val key = resolvedApiKey(apiKey)
+        if (!isConfigured(key)) {
+            throw IllegalStateException(
+                "GEMINI_API_KEY configure nahi hai. AI Studio ke Secrets panel mein GEMINI_API_KEY daalkar naya APK download karein."
+            )
+        }
+
+        return@withContext try {
+            executeRequest(
+                modelName = modelName,
+                systemPrompt = systemPrompt,
+                userPrompt = userPrompt,
+                temperature = temperature,
+                maxOutputTokens = maxOutputTokens,
+                responseSchema = responseSchema,
+                thinkingLevel = thinkingLevel,
+                timeoutMs = timeoutMs,
+                apiKey = key
+            )
+        } catch (e: GeminiHttpException) {
+            val lower = e.message.lowercase()
+            if (e.httpCode == 400 && !thinkingLevel.isNullOrBlank() && lower.contains("thinking")) {
+                executeRequest(
+                    modelName = modelName,
+                    systemPrompt = systemPrompt,
+                    userPrompt = userPrompt,
+                    temperature = temperature,
+                    maxOutputTokens = maxOutputTokens,
+                    responseSchema = responseSchema,
+                    thinkingLevel = null,
+                    timeoutMs = timeoutMs,
+                    apiKey = key
+                )
+            } else {
+                throw e
+            }
+        }
+    }
+
+    private fun executeRequest(
+        modelName: String,
+        systemPrompt: String,
+        userPrompt: String,
+        temperature: Float,
+        maxOutputTokens: Int,
+        responseSchema: JSONObject?,
+        thinkingLevel: String?,
+        timeoutMs: Long,
+        apiKey: String
+    ): String {
+        val endpoint = buildEndpointUrl(modelName)
+        val payload = buildRequestBody(
+            systemPrompt = systemPrompt,
+            userPrompt = userPrompt,
+            temperature = temperature,
+            maxOutputTokens = maxOutputTokens,
+            responseSchema = responseSchema,
+            thinkingLevel = thinkingLevel
+        )
+
+        val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = minOf(timeoutMs, 10_000L).toInt().coerceAtLeast(3_000)
+            readTimeout = timeoutMs.toInt().coerceAtLeast(5_000)
+            doOutput = true
+            useCaches = false
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("x-goog-api-key", apiKey)
+        }
+
+        return try {
+            conn.outputStream.use { os ->
+                os.write(payload.toByteArray(Charsets.UTF_8))
+                os.flush()
+            }
+
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val responseText = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+
+            if (code !in 200..299) {
+                throw GeminiHttpException(code, extractErrorMessage(code, responseText))
+            }
+
+            extractTextFromResponse(responseText)
+        } finally {
+            conn.disconnect()
+        }
+    }
+}

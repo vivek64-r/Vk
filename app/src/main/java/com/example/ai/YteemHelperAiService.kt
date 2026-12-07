@@ -186,6 +186,69 @@ class YteemHelperAiService(
                 "category", "description", "preferredDateIso", "preferredTime24h", "relatedRefId"
             )
         )
+
+        private val REST_RESPONSE_SCHEMA: JSONObject = GeminiJsonSchema.obj(
+            properties = mapOf(
+                "reply" to GeminiJsonSchema.string("Helpful user-facing reply in user's preferred/detected language. Never start with Namaste/Namaskar. Never mention technical jargon or internal mood/priority labels."),
+                "action" to GeminiJsonSchema.enumeration(
+                    listOf(
+                        "NONE",
+                        "CREATE_DIRECT_CHAT",
+                        "BOOK_MEETING",
+                        "CREATE_VOICE_CALL",
+                        "CREATE_COMPLAINT",
+                        "CREATE_SUGGESTION",
+                        "CREATE_PERSONAL_HELP",
+                        "CREATE_BUSINESS_PROPOSAL",
+                        "CREATE_IMPORTANT_ISSUE"
+                    ),
+                    "Structured Boss communication action only when details are ready."
+                ),
+                "category" to GeminiJsonSchema.string("Optional complaint/suggestion category."),
+                "description" to GeminiJsonSchema.string("Concise summary/reason for the Boss request."),
+                "preferredDateIso" to GeminiJsonSchema.string("YYYY-MM-DD in IST if BOOK_MEETING, else empty."),
+                "preferredTime24h" to GeminiJsonSchema.string("HH:mm 24h IST if BOOK_MEETING, else empty."),
+                "relatedRefId" to GeminiJsonSchema.string("Optional task/withdrawal code mentioned."),
+                "priorityCategory" to GeminiJsonSchema.enumeration(
+                    listOf(
+                        "NORMAL",
+                        "IMPORTANT",
+                        "URGENT",
+                        "PAYMENT_ISSUE",
+                        "ACCOUNT_ISSUE",
+                        "BOSS_COMMUNICATION",
+                        "TECHNICAL_ISSUE",
+                        "BUSINESS_PROPOSAL",
+                        "COMPLAINT"
+                    ),
+                    "Admin-only message priority classification. Use NORMAL for routine messages."
+                ),
+                "priorityLevel" to GeminiJsonSchema.enumeration(
+                    listOf("LOW", "MEDIUM", "HIGH", "URGENT"),
+                    "Admin-only urgency level. Use LOW for normal chat."
+                ),
+                "moodSignal" to GeminiJsonSchema.enumeration(
+                    listOf(
+                        "satisfied",
+                        "confused",
+                        "frustrated",
+                        "needs_assistance",
+                        "repeated_unresolved",
+                        "requesting_human"
+                    ),
+                    "Admin-only approximate communication signal."
+                ),
+                "aiShortSummary" to GeminiJsonSchema.string("One-line Admin-only summary of what the user needs (max 140 chars)."),
+                "needsHumanSupport" to GeminiJsonSchema.boolean("True only if user explicitly wants Boss/human support or has a repeated unresolved problem."),
+                "detectedLanguage" to GeminiJsonSchema.enumeration(
+                    listOf("hi", "hinglish", "en", "bho"),
+                    "Detected language used for the reply."
+                )
+            ),
+            optionalProperties = listOf(
+                "category", "description", "preferredDateIso", "preferredTime24h", "relatedRefId"
+            )
+        )
     }
 
     @Volatile
@@ -199,7 +262,7 @@ class YteemHelperAiService(
         return ensured
             ?: runCatching { FirebaseApp.getInstance() }.getOrNull()
             ?: throw IllegalStateException(
-                "AI service is not configured in this build. Please reinstall the latest official Yteem APK."
+                "AI key missing hai. AI Studio ke Secrets panel mein GEMINI_API_KEY add karke naya APK download karein."
             )
     }
 
@@ -211,7 +274,7 @@ class YteemHelperAiService(
             systemInstruction = content { text(SYSTEM_PROMPT) },
             generationConfig = generationConfig {
                 temperature = 0.45f
-                maxOutputTokens = 1024
+                maxOutputTokens = 2048
                 responseMimeType = "application/json"
                 responseSchema = RESPONSE_SCHEMA
                 thinkingConfig = thinkingConfig {
@@ -229,7 +292,7 @@ class YteemHelperAiService(
             systemInstruction = content { text(SYSTEM_PROMPT) },
             generationConfig = generationConfig {
                 temperature = 0.45f
-                maxOutputTokens = 2048
+                maxOutputTokens = 4096
                 responseMimeType = "application/json"
                 responseSchema = RESPONSE_SCHEMA
                 thinkingConfig = thinkingConfig {
@@ -245,10 +308,39 @@ class YteemHelperAiService(
     ): YteemHelperAiResult {
         val prompt = buildPrompt(userMessage, context)
         val started = System.currentTimeMillis()
-        val (rawJson, modelName) = runWithFallback(
-            primary = { streamText(getPrimaryModel(), prompt) to PRIMARY_MODEL },
-            fallback = { streamText(getFallbackModel(), prompt) to FALLBACK_MODEL }
-        )
+        val (rawJson, modelName) = if (GeminiDirectRestClient.isConfigured()) {
+            runWithFallback(
+                primary = {
+                    GeminiDirectRestClient.generateStructuredJson(
+                        modelName = PRIMARY_MODEL,
+                        systemPrompt = SYSTEM_PROMPT,
+                        userPrompt = prompt,
+                        temperature = 0.45f,
+                        maxOutputTokens = 2048,
+                        responseSchema = REST_RESPONSE_SCHEMA,
+                        thinkingLevel = "MINIMAL",
+                        timeoutMs = PRIMARY_TIMEOUT_MS
+                    ) to "$PRIMARY_MODEL (API Key)"
+                },
+                fallback = {
+                    GeminiDirectRestClient.generateStructuredJson(
+                        modelName = FALLBACK_MODEL,
+                        systemPrompt = SYSTEM_PROMPT,
+                        userPrompt = prompt,
+                        temperature = 0.45f,
+                        maxOutputTokens = 4096,
+                        responseSchema = REST_RESPONSE_SCHEMA,
+                        thinkingLevel = "LOW",
+                        timeoutMs = FALLBACK_TIMEOUT_MS
+                    ) to "$FALLBACK_MODEL (API Key)"
+                }
+            )
+        } else {
+            runWithFallback(
+                primary = { streamText(getPrimaryModel(), prompt) to PRIMARY_MODEL },
+                fallback = { streamText(getFallbackModel(), prompt) to FALLBACK_MODEL }
+            )
+        }
         val latency = (System.currentTimeMillis() - started).coerceAtLeast(1L)
         return parseStructuredResponse(rawJson, modelName, latency)
     }
@@ -284,9 +376,12 @@ class YteemHelperAiService(
     }
 
     private fun isTransientFailure(e: Exception): Boolean {
+        if (e is GeminiHttpException) {
+            return e.httpCode in setOf(404, 429, 500, 502, 503, 504)
+        }
         if (e is SocketTimeoutException || e is IOException) return true
         val msg = (e.message ?: "").lowercase()
-        val isAuthOrBadRequest = msg.contains("400") || msg.contains("403") ||
+        val isAuthOrBadRequest = msg.contains("400") || msg.contains("401") || msg.contains("403") ||
             msg.contains("invalid argument") || msg.contains("permission denied") ||
             msg.contains("api key") || msg.contains("app check")
         if (isAuthOrBadRequest) return false

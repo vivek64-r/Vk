@@ -128,6 +128,83 @@ class BossAiAssistantService(
                 "paramString1", "paramString2", "paramLong1", "paramBool1"
             )
         )
+
+        private val REST_SMART_REPLY_SCHEMA = GeminiJsonSchema.obj(
+            properties = mapOf(
+                "suggestions" to GeminiJsonSchema.array(
+                    GeminiJsonSchema.obj(
+                        properties = mapOf(
+                            "style" to GeminiJsonSchema.enumeration(
+                                listOf("Friendly", "Professional", "Short & Direct"),
+                                "Reply style label"
+                            ),
+                            "text" to GeminiJsonSchema.string("Draft reply written in natural Hindi/Hinglish or matching the user's language. Grounded strictly in verified user data. Never make unverified promises about approving tasks or releasing payouts."),
+                            "groundedNote" to GeminiJsonSchema.string("Short Admin-only note explaining which real record was referenced.")
+                        )
+                    )
+                )
+            )
+        )
+
+        private val REST_REMINDER_SCHEMA = GeminiJsonSchema.obj(
+            properties = mapOf(
+                "title" to GeminiJsonSchema.string("Concise reminder title (max 90 chars)."),
+                "description" to GeminiJsonSchema.string("Optional brief details."),
+                "remindDateIso" to GeminiJsonSchema.string("YYYY-MM-DD in Asia/Kolkata timezone."),
+                "remindTime24h" to GeminiJsonSchema.string("HH:mm in 24-hour Asia/Kolkata time."),
+                "recurrence" to GeminiJsonSchema.enumeration(listOf("NONE", "DAILY", "WEEKLY", "MONTHLY"), "Recurrence interval.")
+            ),
+            optionalProperties = listOf("description")
+        )
+
+        private val REST_DAILY_SUMMARY_SCHEMA = GeminiJsonSchema.obj(
+            properties = mapOf(
+                "summary" to GeminiJsonSchema.string("Executive summary in clear Hinglish/English covering users, tasks, finance, and communication using ONLY the provided real figures. Highlight actionable priorities for Boss.")
+            )
+        )
+
+        private val REST_BOSS_COMMAND_SCHEMA = GeminiJsonSchema.obj(
+            properties = mapOf(
+                "replyText" to GeminiJsonSchema.string("Detailed, factual response for Boss in the same language as Boss's command (Hindi, Hinglish, or English). Use ONLY verified LIVE_BUSINESS_SNAPSHOT numbers."),
+                "spokenText" to GeminiJsonSchema.string("Short, natural 1-3 sentence spoken audio version suitable for Text-to-Speech (no markdown bullets or symbols)."),
+                "highlights" to GeminiJsonSchema.array(GeminiJsonSchema.string("Short factual KPI highlight chip")),
+                "hasProposal" to GeminiJsonSchema.boolean("True ONLY when Boss explicitly asks to change a platform setting, send a broadcast, or create a reminder."),
+                "actionType" to GeminiJsonSchema.enumeration(
+                    listOf("NONE", "UPDATE_GLOBAL_AI", "UPDATE_MIN_WITHDRAWAL", "UPDATE_ANNOUNCEMENT", "SEND_BROADCAST", "CREATE_REMINDER"),
+                    "Structured action proposal requiring Boss confirmation."
+                ),
+                "proposalTitle" to GeminiJsonSchema.string("Short title for confirmation dialog."),
+                "targetDescription" to GeminiJsonSchema.string("What record or setting will change."),
+                "changePreview" to GeminiJsonSchema.string("Exact before -> after preview shown to Boss before confirmation."),
+                "paramString1" to GeminiJsonSchema.string("Primary string parameter (e.g. announcement text, broadcast title, or reminder title)."),
+                "paramString2" to GeminiJsonSchema.string("Secondary string parameter (e.g. broadcast message or reminder YYYY-MM-DD HH:mm)."),
+                "paramLong1" to GeminiJsonSchema.integer("Numeric parameter (e.g. min withdrawal amount in INR)."),
+                "paramBool1" to GeminiJsonSchema.boolean("Boolean parameter (e.g. globalAiEnabled true/false).")
+            ),
+            optionalProperties = listOf(
+                "highlights", "proposalTitle", "targetDescription", "changePreview",
+                "paramString1", "paramString2", "paramLong1", "paramBool1"
+            )
+        )
+
+        private const val SMART_REPLY_SYSTEM =
+            "You are Boss's reply drafting assistant inside the Yteem Admin Panel. Generate 3 distinct draft replies (Friendly, Professional, Short & Direct) for Boss to review and optionally edit before sending. Match the user's language (Hindi/Hinglish/English). Ground strictly in REAL_USER_DATA. NEVER promise unapproved payouts, fake approvals, or deadlines not present in the data."
+
+        private const val REMINDER_SYSTEM =
+            "You parse Boss's Hindi, Hinglish, or English natural-language reminder request into exact Asia/Kolkata date (YYYY-MM-DD), 24-hour time (HH:mm), title, description, and recurrence (NONE/DAILY/WEEKLY/MONTHLY). Default to 10:00 if time is omitted."
+
+        private const val DAILY_SUMMARY_SYSTEM =
+            "You are Yteem's Executive Business Analyst for Boss. Summarize the exact provided metrics into a crisp, high-signal daily executive briefing (Hinglish/English mix). Never invent or estimate numbers not explicitly given."
+
+        private val BOSS_COMMAND_SYSTEM = """
+You are the Boss AI Assistant & Action Manager inside Yteem's Admin Control Center.
+Rules:
+1. Answer analytical and operational questions using ONLY LIVE_BUSINESS_SNAPSHOT data. Never fabricate numbers.
+2. Reply in the same language Boss used (Hindi, Hinglish, or English).
+3. Also provide a short, natural `spokenText` (1-3 sentences, plain speech, no markdown/asterisks) for Text-to-Speech.
+4. You NEVER execute sensitive changes directly. If Boss asks to change Global AI ON/OFF, Minimum Withdrawal Amount, Platform Announcement, Send a Broadcast, or Create a Reminder, set `hasProposal = true` and populate `actionType`, `proposalTitle`, `targetDescription`, `changePreview`, and parameters so the app opens a mandatory confirmation dialog.
+5. If Boss asks for an unsupported sensitive mutation (e.g., deleting users, editing wallet balances directly, changing admin roles via voice), set `hasProposal = false` and clearly direct Boss to the exact Admin Control Center module for audited manual confirmation.
+        """.trimIndent()
     }
 
     private fun resolveFirebaseApp(): FirebaseApp {
@@ -135,7 +212,7 @@ class BossAiAssistantService(
         return ensured
             ?: runCatching { FirebaseApp.getInstance() }.getOrNull()
             ?: throw IllegalStateException(
-                "Boss AI service is not configured in this build. Please reinstall the latest official Yteem APK."
+                "Boss AI key missing hai. AI Studio ke Secrets panel mein GEMINI_API_KEY add karke naya APK download karein."
             )
     }
 
@@ -152,7 +229,7 @@ class BossAiAssistantService(
         systemInstruction = content { text(systemText) },
         generationConfig = generationConfig {
             temperature = 0.35f
-            maxOutputTokens = if (isPrimary) 1536 else 2048
+            maxOutputTokens = if (isPrimary) 2048 else 4096
             responseMimeType = "application/json"
             responseSchema = schema
             thinkingConfig = thinkingConfig {
@@ -162,79 +239,73 @@ class BossAiAssistantService(
     )
 
     private val smartReplyPrimary by lazy {
-        buildModel(
-            PRIMARY_MODEL,
-            "You are Boss's reply drafting assistant inside the Yteem Admin Panel. Generate 3 distinct draft replies (Friendly, Professional, Short & Direct) for Boss to review and optionally edit before sending. Match the user's language (Hindi/Hinglish/English). Ground strictly in REAL_USER_DATA. NEVER promise unapproved payouts, fake approvals, or deadlines not present in the data.",
-            SMART_REPLY_SCHEMA,
-            true
-        )
+        buildModel(PRIMARY_MODEL, SMART_REPLY_SYSTEM, SMART_REPLY_SCHEMA, true)
     }
     private val smartReplyFallback by lazy {
-        buildModel(
-            FALLBACK_MODEL,
-            "Generate 3 grounded draft replies (Friendly, Professional, Short & Direct) for Yteem Boss. Never invent financial promises.",
-            SMART_REPLY_SCHEMA,
-            false
-        )
+        buildModel(FALLBACK_MODEL, SMART_REPLY_SYSTEM, SMART_REPLY_SCHEMA, false)
     }
 
     private val reminderPrimary by lazy {
-        buildModel(
-            PRIMARY_MODEL,
-            "You parse Boss's Hindi, Hinglish, or English natural-language reminder request into exact Asia/Kolkata date (YYYY-MM-DD), 24-hour time (HH:mm), title, description, and recurrence (NONE/DAILY/WEEKLY/MONTHLY). Default to 10:00 if time is omitted.",
-            REMINDER_SCHEMA,
-            true
-        )
+        buildModel(PRIMARY_MODEL, REMINDER_SYSTEM, REMINDER_SCHEMA, true)
     }
     private val reminderFallback by lazy {
-        buildModel(
-            FALLBACK_MODEL,
-            "Parse natural-language reminder into Asia/Kolkata YYYY-MM-DD, HH:mm, title, description, recurrence.",
-            REMINDER_SCHEMA,
-            false
-        )
+        buildModel(FALLBACK_MODEL, REMINDER_SYSTEM, REMINDER_SCHEMA, false)
     }
 
     private val summaryPrimary by lazy {
-        buildModel(
-            PRIMARY_MODEL,
-            "You are Yteem's Executive Business Analyst for Boss. Summarize the exact provided metrics into a crisp, high-signal daily executive briefing (Hinglish/English mix). Never invent or estimate numbers not explicitly given.",
-            DAILY_SUMMARY_SCHEMA,
-            true
-        )
+        buildModel(PRIMARY_MODEL, DAILY_SUMMARY_SYSTEM, DAILY_SUMMARY_SCHEMA, true)
     }
     private val summaryFallback by lazy {
-        buildModel(
-            FALLBACK_MODEL,
-            "Write a concise Yteem daily executive briefing strictly from the provided numbers.",
-            DAILY_SUMMARY_SCHEMA,
-            false
-        )
+        buildModel(FALLBACK_MODEL, DAILY_SUMMARY_SYSTEM, DAILY_SUMMARY_SCHEMA, false)
     }
 
     private val bossCommandPrimary by lazy {
-        buildModel(
-            PRIMARY_MODEL,
-            """
-You are the Boss AI Assistant & Action Manager inside Yteem's Admin Control Center.
-Rules:
-1. Answer analytical and operational questions using ONLY LIVE_BUSINESS_SNAPSHOT data. Never fabricate numbers.
-2. Reply in the same language Boss used (Hindi, Hinglish, or English).
-3. Also provide a short, natural `spokenText` (1-3 sentences, plain speech, no markdown/asterisks) for Text-to-Speech.
-4. You NEVER execute sensitive changes directly. If Boss asks to change Global AI ON/OFF, Minimum Withdrawal Amount, Platform Announcement, Send a Broadcast, or Create a Reminder, set `hasProposal = true` and populate `actionType`, `proposalTitle`, `targetDescription`, `changePreview`, and parameters so the app opens a mandatory confirmation dialog.
-5. If Boss asks for an unsupported sensitive mutation (e.g., deleting users, editing wallet balances directly, changing admin roles via voice), set `hasProposal = false` and clearly direct Boss to the exact Admin Control Center module for audited manual confirmation.
-            """.trimIndent(),
-            BOSS_COMMAND_SCHEMA,
-            true
-        )
+        buildModel(PRIMARY_MODEL, BOSS_COMMAND_SYSTEM, BOSS_COMMAND_SCHEMA, true)
     }
     private val bossCommandFallback by lazy {
-        buildModel(
-            FALLBACK_MODEL,
-            "You are Yteem Boss AI Assistant. Answer strictly from LIVE_BUSINESS_SNAPSHOT. Never execute sensitive changes without proposing confirmation.",
-            BOSS_COMMAND_SCHEMA,
-            false
-        )
+        buildModel(FALLBACK_MODEL, BOSS_COMMAND_SYSTEM, BOSS_COMMAND_SCHEMA, false)
+    }
+
+    private suspend fun executeStructuredPrompt(
+        systemPrompt: String,
+        userPrompt: String,
+        restSchema: JSONObject,
+        firebasePrimary: () -> GenerativeModel,
+        firebaseFallback: () -> GenerativeModel
+    ): Pair<String, String> {
+        return if (GeminiDirectRestClient.isConfigured()) {
+            runWithFallback(
+                primary = {
+                    GeminiDirectRestClient.generateStructuredJson(
+                        modelName = PRIMARY_MODEL,
+                        systemPrompt = systemPrompt,
+                        userPrompt = userPrompt,
+                        temperature = 0.35f,
+                        maxOutputTokens = 2048,
+                        responseSchema = restSchema,
+                        thinkingLevel = "MINIMAL",
+                        timeoutMs = PRIMARY_TIMEOUT_MS
+                    ) to "$PRIMARY_MODEL (API Key)"
+                },
+                fallback = {
+                    GeminiDirectRestClient.generateStructuredJson(
+                        modelName = FALLBACK_MODEL,
+                        systemPrompt = systemPrompt,
+                        userPrompt = userPrompt,
+                        temperature = 0.35f,
+                        maxOutputTokens = 4096,
+                        responseSchema = restSchema,
+                        thinkingLevel = "LOW",
+                        timeoutMs = FALLBACK_TIMEOUT_MS
+                    ) to "$FALLBACK_MODEL (API Key)"
+                }
+            )
+        } else {
+            runWithFallback(
+                primary = { streamText(firebasePrimary(), userPrompt) to PRIMARY_MODEL },
+                fallback = { streamText(firebaseFallback(), userPrompt) to FALLBACK_MODEL }
+            )
+        }
     }
 
     suspend fun generateSmartReplies(
@@ -264,9 +335,12 @@ Rules:
                 appendLine("${m.senderRole}: ${m.text.ifBlank { "[${m.attachmentType}]" }}")
             }
         }
-        val (raw, model) = runWithFallback(
-            primary = { streamText(smartReplyPrimary, prompt) to PRIMARY_MODEL },
-            fallback = { streamText(smartReplyFallback, prompt) to FALLBACK_MODEL }
+        val (raw, model) = executeStructuredPrompt(
+            systemPrompt = SMART_REPLY_SYSTEM,
+            userPrompt = prompt,
+            restSchema = REST_SMART_REPLY_SCHEMA,
+            firebasePrimary = { smartReplyPrimary },
+            firebaseFallback = { smartReplyFallback }
         )
         val obj = JSONObject(stripCodeFence(raw))
         val arr = obj.optJSONArray("suggestions")
@@ -301,9 +375,12 @@ Rules:
             Tomorrow IST Date: $tomorrowIst
             Boss Request: ${naturalPrompt.trim()}
         """.trimIndent()
-        val (raw, model) = runWithFallback(
-            primary = { streamText(reminderPrimary, prompt) to PRIMARY_MODEL },
-            fallback = { streamText(reminderFallback, prompt) to FALLBACK_MODEL }
+        val (raw, model) = executeStructuredPrompt(
+            systemPrompt = REMINDER_SYSTEM,
+            userPrompt = prompt,
+            restSchema = REST_REMINDER_SCHEMA,
+            firebasePrimary = { reminderPrimary },
+            firebaseFallback = { reminderFallback }
         )
         val obj = JSONObject(stripCodeFence(raw))
         return ParsedReminderDraft(
@@ -333,9 +410,12 @@ Rules:
                 appendLine("vs ${comparison.previousLabel}: NewUsersDelta=${comparison.newUsersDelta}, SubmissionsDelta=${comparison.submissionsDelta}, RewardsDelta=₹${comparison.approvedRewardsDelta}")
             }
         }
-        val (raw, model) = runWithFallback(
-            primary = { streamText(summaryPrimary, prompt) to PRIMARY_MODEL },
-            fallback = { streamText(summaryFallback, prompt) to FALLBACK_MODEL }
+        val (raw, model) = executeStructuredPrompt(
+            systemPrompt = DAILY_SUMMARY_SYSTEM,
+            userPrompt = prompt,
+            restSchema = REST_DAILY_SUMMARY_SCHEMA,
+            firebasePrimary = { summaryPrimary },
+            firebaseFallback = { summaryFallback }
         )
         val obj = JSONObject(stripCodeFence(raw))
         return obj.optString("summary", "").trim() to model
@@ -364,9 +444,12 @@ Rules:
             appendLine(commandText.trim())
         }
 
-        val (raw, model) = runWithFallback(
-            primary = { streamText(bossCommandPrimary, prompt) to PRIMARY_MODEL },
-            fallback = { streamText(bossCommandFallback, prompt) to FALLBACK_MODEL }
+        val (raw, model) = executeStructuredPrompt(
+            systemPrompt = BOSS_COMMAND_SYSTEM,
+            userPrompt = prompt,
+            restSchema = REST_BOSS_COMMAND_SCHEMA,
+            firebasePrimary = { bossCommandPrimary },
+            firebaseFallback = { bossCommandFallback }
         )
         val latency = (System.currentTimeMillis() - started).coerceAtLeast(1L)
         val obj = JSONObject(stripCodeFence(raw))
@@ -437,9 +520,12 @@ Rules:
     }
 
     private fun isTransientFailure(e: Exception): Boolean {
+        if (e is GeminiHttpException) {
+            return e.httpCode in setOf(404, 429, 500, 502, 503, 504)
+        }
         if (e is SocketTimeoutException || e is IOException) return true
         val msg = (e.message ?: "").lowercase()
-        if (msg.contains("400") || msg.contains("403") || msg.contains("invalid argument") ||
+        if (msg.contains("400") || msg.contains("401") || msg.contains("403") || msg.contains("invalid argument") ||
             msg.contains("permission denied") || msg.contains("api key") || msg.contains("app check")
         ) return false
         return msg.contains("429") || msg.contains("503") || msg.contains("504") ||
