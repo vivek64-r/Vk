@@ -119,25 +119,19 @@ fun AdminBroadcastTab(
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                "VIP Push Broadcast Studio",
+                                "Push Broadcast",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color.White
                             )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                "Send real Android notifications to every user who has installed yteem — reaches all phones automatically.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.88f)
-                            )
-                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(6.dp))
                             Surface(
                                 shape = RoundedCornerShape(99.dp),
                                 color = VipGold.copy(alpha = 0.2f),
                                 border = BorderStroke(1.dp, VipGoldBright.copy(alpha = 0.5f))
                             ) {
                                 Text(
-                                    "All Installed Phones · $memberCount Registered Members",
+                                    "$memberCount Members",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = VipGoldBright,

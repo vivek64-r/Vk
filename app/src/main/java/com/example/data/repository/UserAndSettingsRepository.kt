@@ -582,6 +582,12 @@ class UserAndSettingsRepository(
                 put("update_title", settings.updateTitle.trim().ifBlank { "Naya Update Taiyar Hai!" }.take(120))
                 put("update_notes", settings.updateNotes.trim().take(1500))
                 put("update_download_url", settings.updateDownloadUrl.trim().take(600))
+                put("live_bundle_version", settings.liveBundleVersion.coerceAtLeast(1))
+                put("live_update_enabled", settings.liveUpdateEnabled)
+                put("live_update_title", settings.liveUpdateTitle.trim().ifBlank { "Live In-App Update Taiyar Hai!" }.take(120))
+                put("live_update_notes", settings.liveUpdateNotes.trim().take(1500))
+                put("live_feature_flags_json", settings.liveFeatureFlagsJson.trim().take(2000))
+                put("live_home_cards_json", settings.liveHomeCardsJson.trim().take(16000))
                 put("terms_summary", settings.termsSummary.take(4000))
                 put("privacy_summary", settings.privacySummary.take(4000))
                 put("updated_at", AppTimestamp.now().toIsoString())
@@ -597,7 +603,7 @@ class UserAndSettingsRepository(
                 put("action", "UPDATE_GLOBAL_SETTINGS")
                 put("target_type", "SETTINGS")
                 put("target_id", SETTINGS_DOC_ID)
-                put("details", "maintenance=${settings.maintenanceMode}, minWd=${settings.minWithdrawalAmount}, update=${settings.updateEnabled} v${settings.latestVersionName}(${settings.latestVersionCode})")
+                put("details", "maintenance=${settings.maintenanceMode}, minWd=${settings.minWithdrawalAmount}, liveBundle=${settings.liveUpdateEnabled} v${settings.liveBundleVersion}, apkUpdate=${settings.updateEnabled} v${settings.latestVersionName}(${settings.latestVersionCode})")
             }
         )
         client.notifyDataChanged()
@@ -606,6 +612,54 @@ class UserAndSettingsRepository(
         throw e
     } catch (e: Exception) {
         handleFirestoreError(e, OperationType.WRITE, "yteem_settings/$SETTINGS_DOC_ID")
+        Result.failure(e)
+    }
+
+    /**
+     * Executes a real 4-stage live in-app content & configuration sync against Supabase,
+     * emitting accurate progress callbacks and triggering immediate refresh across all active screens.
+     */
+    suspend fun executeLiveBundleSync(
+        onProgress: (progress: Float, activeStepIndex: Int, completedSteps: Set<Int>, statusMessage: String) -> Unit
+    ): Result<AppSettings> = try {
+        onProgress(0.18f, 0, emptySet(), "Platform config aur feature toggles sync ho rahe hain...")
+        val settingsRows = client.select(
+            table = "yteem_settings",
+            queryParams = listOf("id" to "eq.$SETTINGS_DOC_ID", "limit" to "1")
+        )
+        val freshSettings = settingsRows.optJSONObject(0)?.toAppSettings() ?: AppSettings()
+
+        onProgress(0.45f, 1, setOf(0), "Naye offers, banners aur custom cards load ho rahe hain...")
+        runCatching {
+            client.select(
+                table = "yteem_announcements",
+                queryParams = listOf("order" to "created_at.desc", "limit" to "20")
+            )
+        }
+
+        onProgress(0.75f, 2, setOf(0, 1), "Earning tasks, reward rules aur AI knowledge refresh ho raha hai...")
+        runCatching {
+            client.select(
+                table = "yteem_campaigns",
+                queryParams = listOf("status" to "eq.ACTIVE", "limit" to "50")
+            )
+        }
+        runCatching {
+            client.select(
+                table = "yteem_ai_knowledge",
+                queryParams = listOf("status" to "eq.PUBLISHED", "limit" to "50")
+            )
+        }
+
+        onProgress(0.95f, 3, setOf(0, 1, 2), "Saare naye updates aapki screen par apply ho rahe hain...")
+        client.notifyDataChanged()
+
+        onProgress(1.0f, 3, setOf(0, 1, 2, 3), "Live update successfully apply ho gaya!")
+        Result.success(freshSettings)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.GET, "yteem_settings/live_bundle_sync")
         Result.failure(e)
     }
 

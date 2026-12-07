@@ -240,8 +240,8 @@ fun BossAiCommandCenterScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = VipViolet)
                     Column {
-                        Text("Boss AI Assistant & Voice", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text("Real-data analytics · Hindi/English Voice + TTS", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Boss AI", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text("Hindi · English Voice", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 IconButton(
@@ -303,8 +303,8 @@ fun BossAiCommandCenterScreen(
                 if (history.isEmpty() && !isRunning) {
                     item {
                         EmptyStateView(
-                            title = "Ask Boss AI Anything",
-                            subtitle = "Speak or type in Hindi, Hinglish, or English. Ask for platform performance, pending withdrawals, top rejection reasons, or propose settings updates (always confirmed before execution)."
+                            title = "Ask Boss AI",
+                            subtitle = "Speak or type in Hindi or English."
                         )
                     }
                 } else {

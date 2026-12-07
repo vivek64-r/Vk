@@ -4682,3 +4682,16 @@ ALTER TABLE public.yteem_settings
     ADD COLUMN IF NOT EXISTS update_title text NOT NULL DEFAULT 'Naya Update Taiyar Hai!',
     ADD COLUMN IF NOT EXISTS update_notes text NOT NULL DEFAULT '',
     ADD COLUMN IF NOT EXISTS update_download_url text NOT NULL DEFAULT '';
+
+-- ============================================================================
+-- 11. HYBRID LIVE IN-APP CONTENT & FEATURE BUNDLE UPDATES (ADDITIVE)
+-- ============================================================================
+
+ALTER TABLE public.yteem_settings
+    ADD COLUMN IF NOT EXISTS live_bundle_version integer NOT NULL DEFAULT 1,
+    ADD COLUMN IF NOT EXISTS live_update_enabled boolean NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS live_update_title text NOT NULL DEFAULT 'Live In-App Update Taiyar Hai!',
+    ADD COLUMN IF NOT EXISTS live_update_notes text NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS live_feature_flags_json text NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS live_home_cards_json text NOT NULL DEFAULT '';
+

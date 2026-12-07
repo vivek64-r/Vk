@@ -106,4 +106,100 @@ class ExampleRobolectricTest {
     )
     assertEquals("API key not valid.", parsedErr)
   }
+
+  @Test
+  fun `hybrid live update evaluator and json codec enforce priority dismissal and validation`() {
+    val flags = com.example.data.model.LiveFeatureFlags(
+      showOffersCarousel = true,
+      showCustomSpotlight = false,
+      showStoryRewardChart = false,
+      showReferralPromo = true,
+      enableLiveContentSync = true
+    )
+    val encodedFlags = com.example.data.model.LiveUpdateConfigCodec.encodeFeatureFlags(flags)
+    val decodedFlags = com.example.data.model.LiveUpdateConfigCodec.parseFeatureFlags(encodedFlags)
+    assertEquals(flags, decodedFlags)
+
+    val cards = listOf(
+      com.example.data.model.LiveHomeCard(
+        id = "c1",
+        title = "Diwali Bonus Offer",
+        subtitle = "Extra ₹50 on every verified reel today!",
+        badgeText = "HOT OFFER",
+        ctaLabel = "Open Tasks",
+        actionType = com.example.data.model.LiveHomeCardAction.TASKS.name,
+        colorTheme = com.example.data.model.LiveCardTheme.GOLD_VIP.name,
+        active = true
+      ),
+      com.example.data.model.LiveHomeCard(
+        id = "c2",
+        title = "Official Guide",
+        actionType = com.example.data.model.LiveHomeCardAction.URL.name,
+        actionTarget = "https://yteem.app/guide",
+        active = true
+      )
+    )
+    val decodedCards = com.example.data.model.LiveUpdateConfigCodec.parseHomeCards(
+      com.example.data.model.LiveUpdateConfigCodec.encodeHomeCards(cards)
+    )
+    assertEquals(2, decodedCards.size)
+    assertEquals("Diwali Bonus Offer", decodedCards.first().title)
+
+    // Invalid URL card is rejected; valid HTTPS card passes
+    assertNotNull(
+      com.example.data.model.LiveUpdateEvaluator.validateLiveCard(
+        cards[1].copy(actionTarget = "http://insecure.example.com")
+      )
+    )
+    assertEquals(null, com.example.data.model.LiveUpdateEvaluator.validateLiveCard(cards[1]))
+
+    val settings = com.example.data.model.AppSettings(
+      liveBundleVersion = 3,
+      liveUpdateEnabled = true,
+      liveFeatureFlagsJson = encodedFlags,
+      updateEnabled = true,
+      latestVersionCode = 5,
+      latestVersionName = "5.0",
+      updateDownloadUrl = "https://releases.yteem.app/v5.apk"
+    )
+
+    // 1. Live In-App Bundle takes priority over Major APK without overlapping popups
+    val d1 = com.example.data.model.LiveUpdateEvaluator.evaluate(
+      installedVersionCode = 2,
+      appliedLiveBundleVersion = 2,
+      settings = settings,
+      dismissedLiveBundleInSession = null,
+      dismissedApkVersionInSession = null
+    )
+    assertTrue(d1 is com.example.data.model.LiveUpdateDecision.ShowLiveBundleUpdate)
+
+    // 2. Once Live Bundle is applied (v3 == v3), Major APK popup cleanly triggers next
+    val d2 = com.example.data.model.LiveUpdateEvaluator.evaluate(
+      installedVersionCode = 2,
+      appliedLiveBundleVersion = 3,
+      settings = settings,
+      dismissedLiveBundleInSession = null,
+      dismissedApkVersionInSession = null
+    )
+    assertTrue(d2 is com.example.data.model.LiveUpdateDecision.ShowMajorApkUpdate)
+
+    // 3. Dismissing Live v3 suppresses v3, but Admin bumping to v4 re-triggers immediately
+    val d3 = com.example.data.model.LiveUpdateEvaluator.evaluate(
+      installedVersionCode = 5,
+      appliedLiveBundleVersion = 2,
+      settings = settings,
+      dismissedLiveBundleInSession = 3,
+      dismissedApkVersionInSession = null
+    )
+    assertTrue(d3 is com.example.data.model.LiveUpdateDecision.None)
+
+    val d4 = com.example.data.model.LiveUpdateEvaluator.evaluate(
+      installedVersionCode = 5,
+      appliedLiveBundleVersion = 2,
+      settings = settings.copy(liveBundleVersion = 4),
+      dismissedLiveBundleInSession = 3,
+      dismissedApkVersionInSession = null
+    )
+    assertTrue(d4 is com.example.data.model.LiveUpdateDecision.ShowLiveBundleUpdate)
+  }
 }

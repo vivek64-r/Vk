@@ -54,6 +54,7 @@ import com.example.data.model.TaskSubmission
 import com.example.data.model.UserProfile
 import com.example.data.model.Wallet
 import com.example.ui.components.EmptyStateView
+import com.example.ui.components.LiveDynamicContentSection
 import com.example.ui.components.VipSegmentedTabs
 import com.example.ui.theme.InstagramPink
 import com.example.ui.viewmodel.UiState
@@ -66,6 +67,7 @@ fun WorkScreen(
     settings: AppSettings,
     workViewModel: WorkViewModel,
     walletViewModel: WalletViewModel,
+    onNavigateToTab: (Int) -> Unit = {},
     onOpenWallet: () -> Unit,
     onOpenSupport: () -> Unit,
     onShowToast: (String) -> Unit
@@ -137,6 +139,7 @@ fun WorkScreen(
                         onClaimReward = { workViewModel.claimSubmissionReward(it) },
                         onShowRewardChart = { showRewardChartDialog = true },
                         onEditSocialHandles = { showSocialProfileDialog = true },
+                        onNavigateToTab = onNavigateToTab,
                         onOpenWallet = onOpenWallet,
                         onOpenSupport = onOpenSupport,
                         onShowToast = onShowToast
@@ -229,6 +232,7 @@ private fun SelfSubmitPlatformTasksPane(
     onClaimReward: (TaskSubmission) -> Unit,
     onShowRewardChart: () -> Unit,
     onEditSocialHandles: () -> Unit,
+    onNavigateToTab: (Int) -> Unit,
     onOpenWallet: () -> Unit,
     onOpenSupport: () -> Unit,
     onShowToast: (String) -> Unit
@@ -286,6 +290,16 @@ private fun SelfSubmitPlatformTasksPane(
                 onEditSocialHandles = onEditSocialHandles,
                 onOpenWallet = onOpenWallet,
                 onOpenSupport = onOpenSupport
+            )
+        }
+
+        // Server-Driven Live Offers, Promo Banners & Custom Spotlight Cards (Updated Live In-App)
+        item(key = "live_dynamic_offers_spotlight") {
+            LiveDynamicContentSection(
+                settings = settings,
+                onNavigateToTab = onNavigateToTab,
+                onOpenSupport = onOpenSupport,
+                onShowToast = onShowToast
             )
         }
 
@@ -379,7 +393,7 @@ private fun SelfSubmitPlatformTasksPane(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.ExtraBold
                     )
-                    if (selectedPlatform == TaskPlatform.INSTAGRAM) {
+                    if (selectedPlatform == TaskPlatform.INSTAGRAM && settings.parsedLiveFeatureFlags.showStoryRewardChart) {
                         Surface(
                             shape = RoundedCornerShape(99.dp),
                             color = InstagramPink.copy(alpha = 0.14f),

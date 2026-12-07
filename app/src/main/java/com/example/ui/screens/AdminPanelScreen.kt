@@ -383,22 +383,13 @@ fun AdminPanelScreen(
                         }
                         NavigationDrawerItem(
                             label = {
-                                Column {
-                                    Text(
-                                        section.title,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        section.subtitle,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                Text(
+                                    section.title,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             },
                             selected = isSelected,
                             onClick = { navigateControlSection(section) },
@@ -527,7 +518,7 @@ fun AdminPanelScreen(
                                 }
                             }
                             Text(
-                                activeControlOverlay?.subtitle ?: "${adminActor.fullName} · ${adminActor.memberCode}",
+                                adminActor.fullName,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color.White.copy(alpha = 0.78f),
                                 maxLines = 1,
@@ -1004,25 +995,19 @@ private fun AdminOverviewTab(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            "AI & Boss Control Center",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                        Text(
-                            "12 AI Features · 15 Control Modules · Live Data",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Text(
+                        "Control Center",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.weight(1f)
+                    )
                     OutlinedButton(
                         onClick = onOpenControlCenterMenu,
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                     ) {
                         Icon(Icons.Filled.Menu, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("All 15", style = MaterialTheme.typography.labelMedium)
+                        Text("Menu", style = MaterialTheme.typography.labelMedium)
                     }
                 }
                 Spacer(Modifier.height(10.dp))
@@ -1082,8 +1067,8 @@ private fun AdminOverviewTab(
 
         item(key = "boss_comm_center_cta") {
             ActionQueueRow(
-                title = "BOSS COMMUNICATION CENTER" + if (pendingBossRequestsCount > 0) " ($pendingBossRequestsCount Open)" else "",
-                subtitle = "Manage meetings, voice calls, complaints, suggestions, proposals & AI handoffs",
+                title = "Boss Inbox" + if (pendingBossRequestsCount > 0) " ($pendingBossRequestsCount)" else "",
+                subtitle = "Meetings · Calls · Requests",
                 icon = Icons.Filled.AdminPanelSettings,
                 accent = BluePrimary,
                 onClick = onJumpToBossCenter
@@ -1125,13 +1110,13 @@ private fun AdminOverviewTab(
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            "Send Push Notification to All Phones",
+                            "Push Broadcast",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.ExtraBold,
                             color = Color.White
                         )
                         Text(
-                            "Broadcast instant mobile alerts to every yteem user",
+                            "Notify all users",
                             style = MaterialTheme.typography.bodySmall,
                             color = Color.White.copy(alpha = 0.9f)
                         )
@@ -1166,16 +1151,13 @@ private fun AdminOverviewTab(
             item {
                 SectionCard {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = StatusSuccess, modifier = Modifier.size(24.dp))
-                        Spacer(Modifier.width(12.dp))
-                        Column {
-                            Text("All queues clear", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            Text(
-                                "$campaignsCount live campaigns running smoothly across YouTube, IG & FB.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                        Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = StatusSuccess, modifier = Modifier.size(22.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            "All caught up · $campaignsCount Live",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }
@@ -1183,8 +1165,8 @@ private fun AdminOverviewTab(
             if (submittedTasks > 0) {
                 item {
                     ActionQueueRow(
-                        title = "$submittedTasks Task Links Ready to Verify",
-                        subtitle = "Review submitted links and credit wallet rewards",
+                        title = "$submittedTasks Tasks to Verify",
+                        subtitle = "Verify & reward",
                         icon = Icons.Filled.TaskAlt,
                         accent = StatusInfo,
                         onClick = onJumpToReviewTasks
@@ -1194,8 +1176,8 @@ private fun AdminOverviewTab(
             if (pendingWd.isNotEmpty()) {
                 item {
                     ActionQueueRow(
-                        title = "${pendingWd.size} Pending Payout Requests (₹${pendingWd.sumOf { it.amount }})",
-                        subtitle = "Approve & settle within 5-hour target",
+                        title = "${pendingWd.size} Pending Payouts (₹${pendingWd.sumOf { it.amount }})",
+                        subtitle = "Approve payouts",
                         icon = Icons.Filled.Payments,
                         accent = StatusWarning,
                         onClick = onJumpToPayouts
@@ -1205,8 +1187,8 @@ private fun AdminOverviewTab(
             if (pendingMemCount > 0) {
                 item {
                     ActionQueueRow(
-                        title = "$pendingMemCount Member Approvals Pending",
-                        subtitle = "Review and activate new members",
+                        title = "$pendingMemCount Pending Approvals",
+                        subtitle = "Approve members",
                         icon = Icons.Filled.HourglassTop,
                         accent = MaterialTheme.colorScheme.primary,
                         onClick = onJumpToPendingMembers
@@ -1216,8 +1198,8 @@ private fun AdminOverviewTab(
             if (openReports > 0 || openTickets > 0) {
                 item {
                     ActionQueueRow(
-                        title = "$openTickets Support Tickets · $openReports Reports",
-                        subtitle = "Reply to member help tickets",
+                        title = "$openTickets Tickets · $openReports Reports",
+                        subtitle = "Open desk",
                         icon = Icons.Filled.Campaign,
                         accent = StatusError,
                         onClick = onJumpToDesk
@@ -1741,26 +1723,16 @@ private fun AdminSettingsAndAuditTab(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            "Supabase Cloud Backend",
+                            "Cloud Sync",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
                     StatusPill(
-                        label = if (supabaseConnected) "Full Supabase Active" else "Setup Needed",
+                        label = if (supabaseConnected) "Connected" else "Setup Needed",
                         tone = if (supabaseConnected) BadgeTone.SUCCESS else BadgeTone.WARNING
                     )
                 }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = if (supabaseConnected) {
-                        "Full Supabase Cloud is active: Zero-Gmail Auth, Postgres Database with RLS, and HD Media Storage (bucket: $supabaseBucket)."
-                    } else {
-                        "Add SUPABASE_URL and SUPABASE_ANON_KEY in AI Studio Secrets and run supabase_setup.sql in Supabase SQL Editor."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
         }
 
@@ -1769,14 +1741,8 @@ private fun AdminSettingsAndAuditTab(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.width(8.dp))
-                    Text("Separate Admin Login Credentials", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("Admin Login", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 }
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "Is username/mobile aur password se login karne par seedha Admin App khulta hai. Normal user login se sirf User App khulta hai.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = newAdminId,
@@ -1821,8 +1787,16 @@ private fun AdminSettingsAndAuditTab(
                     },
                     enabled = newAdminId.trim().length >= 3 && newAdminPass.length >= 6,
                     modifier = Modifier.fillMaxWidth()
-                ) { Text("Update Separate Admin Login") }
+                ) { Text("Update Admin Login") }
             }
+        }
+
+        item {
+            AdminLiveUpdateStudioCard(
+                settings = settings,
+                adminActor = adminActor,
+                adminViewModel = adminViewModel
+            )
         }
 
         item {
@@ -1841,30 +1815,24 @@ private fun AdminSettingsAndAuditTab(
                         Spacer(Modifier.width(8.dp))
                         Column {
                             Text(
-                                "App Update & Release Manager",
+                                "APK Release",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                "Installed Build: v${BuildConfig.VERSION_NAME} (Code ${BuildConfig.VERSION_CODE})",
+                                "v${BuildConfig.VERSION_NAME} (Code ${BuildConfig.VERSION_CODE})",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
                     StatusPill(
-                        label = if (updateEnabled) "Live Push ON" else "Paused",
+                        label = if (updateEnabled) "Live ON" else "Paused",
                         tone = if (updateEnabled) BadgeTone.SUCCESS else BadgeTone.NEUTRAL
                     )
                 }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "Jab aap naya APK banakar yahan Version Code aur HTTPS link save karenge, purane app wale sabhi online users ko unki current screen par hi optional 'Update Now' popup dikhega.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
                 Spacer(Modifier.height(8.dp))
-                AdminSwitchRow("Enable Live 'Update Now' Popup", updateEnabled) {
+                AdminSwitchRow("Live Update Popup", updateEnabled) {
                     updateEnabled = it
                     releaseValidationError = null
                 }

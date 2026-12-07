@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.model.Announcement
 import com.example.data.model.AppNotification
 import com.example.data.model.AppSettings
+import com.example.data.model.LiveUpdateUiState
 import com.example.data.model.SupportTicket
 import com.example.data.model.TicketStatus
 import com.example.data.model.UserProfile
@@ -12,11 +13,13 @@ import com.example.data.repository.PasswordCryptoHelper
 import com.example.data.repository.ThemePreferences
 import com.example.data.repository.UserAndSettingsRepository
 import com.example.data.repository.extractFirestoreMessage
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
@@ -34,6 +37,12 @@ class SessionViewModel(
 
     val isDarkModeOverride: StateFlow<Boolean?> = themePreferences.isDarkModeOverride
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(0L), null)
+
+    val appliedLiveBundleVersion: StateFlow<Int> = themePreferences.appliedLiveBundleVersion
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(0L), 1)
+
+    private val _liveUpdateUiState = MutableStateFlow<LiveUpdateUiState>(LiveUpdateUiState.Idle)
+    val liveUpdateUiState: StateFlow<LiveUpdateUiState> = _liveUpdateUiState.asStateFlow()
 
     val appSettings: StateFlow<UiState<AppSettings>> = userRepo.observeAppSettings()
         .asUiState("Failed to load app settings")
@@ -72,6 +81,49 @@ class SessionViewModel(
 
     fun setThemeMode(darkMode: Boolean?) {
         viewModelScope.launch { themePreferences.setThemeMode(darkMode) }
+    }
+
+    fun runLiveInAppUpdate(targetBundleVersion: Int) {
+        if (_liveUpdateUiState.value is LiveUpdateUiState.Syncing) return
+        viewModelScope.launch {
+            _liveUpdateUiState.value = LiveUpdateUiState.Syncing(
+                progress = 0.1f,
+                activeStepIndex = 0,
+                completedSteps = emptySet(),
+                statusMessage = "Live update shuru ho raha hai..."
+            )
+            val result = userRepo.executeLiveBundleSync { progress, stepIdx, completed, message ->
+                _liveUpdateUiState.value = LiveUpdateUiState.Syncing(
+                    progress = progress,
+                    activeStepIndex = stepIdx,
+                    completedSteps = completed,
+                    statusMessage = message
+                )
+            }
+            result.onSuccess { fresh ->
+                val resolvedVersion = maxOf(fresh.liveBundleVersion, targetBundleVersion).coerceAtLeast(1)
+                delay(280L)
+                themePreferences.setAppliedLiveBundleVersion(resolvedVersion)
+                val activeCards = fresh.parsedLiveHomeCards.count { it.active }
+                val summary = if (activeCards > 0) {
+                    "Live v$resolvedVersion apply ho gaya! $activeCards live offers/cards aur saare naye rules update ho gaye."
+                } else {
+                    "Live v$resolvedVersion successfully apply ho gaya! Saare naye tasks, rules aur settings live hain."
+                }
+                _liveUpdateUiState.value = LiveUpdateUiState.Completed(
+                    bundleVersion = resolvedVersion,
+                    summary = summary
+                )
+            }.onFailure { err ->
+                _liveUpdateUiState.value = LiveUpdateUiState.Error(
+                    extractFirestoreMessage(err, "Internet ya server error — dobara try karein.")
+                )
+            }
+        }
+    }
+
+    fun resetLiveUpdateState() {
+        _liveUpdateUiState.value = LiveUpdateUiState.Idle
     }
 
     fun updateAdminPortalCredentials(

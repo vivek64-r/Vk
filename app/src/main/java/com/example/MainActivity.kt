@@ -71,12 +71,16 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.model.AppSettings
 import com.example.data.model.AppUpdateEvaluator
+import com.example.data.model.LiveUpdateDecision
+import com.example.data.model.LiveUpdateEvaluator
+import com.example.data.model.LiveUpdateUiState
 import com.example.data.model.MemberStatus
 import com.example.data.model.UserProfile
 import com.example.data.repository.SupabaseSession
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.GlobalSearchSheet
 import com.example.ui.components.InAppUpdateOverlayDialog
+import com.example.ui.components.LiveBundleUpdateDialog
 import com.example.ui.components.YutustoreTopBar
 import com.example.ui.screens.AdminPanelScreen
 import com.example.ui.screens.AuthScreen
@@ -436,6 +440,10 @@ private fun ActiveWorkspaceShell(
     var showSupportSheet by remember { mutableStateOf(false) }
     var chatTargetMemberUid by remember { mutableStateOf<String?>(null) }
     var dismissedUpdateVersionCode by rememberSaveable { mutableStateOf<Int?>(null) }
+    var dismissedLiveBundleVersion by rememberSaveable { mutableStateOf<Int?>(null) }
+
+    val appliedLiveBundleVersion by sessionViewModel.appliedLiveBundleVersion.collectAsStateWithLifecycle()
+    val liveUpdateUiState by sessionViewModel.liveUpdateUiState.collectAsStateWithLifecycle()
 
     val allMembersState by adminViewModel.allMembers.collectAsStateWithLifecycle()
     val allMembers = (allMembersState as? UiState.Success)?.data ?: emptyList()
@@ -736,6 +744,7 @@ private fun ActiveWorkspaceShell(
                                 settings = settings,
                                 workViewModel = workViewModel,
                                 walletViewModel = walletViewModel,
+                                onNavigateToTab = { tab -> selectedTab = tab },
                                 onOpenWallet = { selectedTab = 3 },
                                 onOpenSupport = { showSupportSheet = true },
                                 onShowToast = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
@@ -822,13 +831,47 @@ private fun ActiveWorkspaceShell(
         )
     }
 
-    // Live + App-launch optional In-App Update popup directly over the user's current screen
-    val showLiveUpdatePopup = !isAdminSession && AppUpdateEvaluator.shouldShowUpdatePopup(
-        installedVersionCode = BuildConfig.VERSION_CODE,
-        settings = settings,
-        dismissedVersionCodeInSession = dismissedUpdateVersionCode
+    // Hybrid Dual-Layer Update Overlay directly over the user's current screen (no back navigation)
+    val updateDecision = if (!isAdminSession) {
+        LiveUpdateEvaluator.evaluate(
+            installedVersionCode = BuildConfig.VERSION_CODE,
+            appliedLiveBundleVersion = appliedLiveBundleVersion,
+            settings = settings,
+            dismissedLiveBundleInSession = dismissedLiveBundleVersion,
+            dismissedApkVersionInSession = dismissedUpdateVersionCode
+        )
+    } else {
+        LiveUpdateDecision.None
+    }
+
+    val showLiveBundleModal = !isAdminSession && (
+        updateDecision is LiveUpdateDecision.ShowLiveBundleUpdate ||
+            liveUpdateUiState !is LiveUpdateUiState.Idle
     )
-    if (showLiveUpdatePopup) {
+
+    if (showLiveBundleModal) {
+        val currentApplied = (updateDecision as? LiveUpdateDecision.ShowLiveBundleUpdate)?.currentAppliedVersion
+            ?: appliedLiveBundleVersion
+        LiveBundleUpdateDialog(
+            currentAppliedVersion = currentApplied,
+            settings = settings,
+            uiState = liveUpdateUiState,
+            isAdminPreview = false,
+            onStartLiveUpdate = {
+                sessionViewModel.runLiveInAppUpdate(settings.liveBundleVersion)
+            },
+            onDismissLater = {
+                sessionViewModel.resetLiveUpdateState()
+                dismissedLiveBundleVersion = settings.liveBundleVersion
+            },
+            onFinishCompleted = {
+                sessionViewModel.resetLiveUpdateState()
+                scope.launch {
+                    snackbarHostState.showSnackbar("Live v${settings.liveBundleVersion} aapki screen par apply ho gaya!")
+                }
+            }
+        )
+    } else if (updateDecision is LiveUpdateDecision.ShowMajorApkUpdate) {
         InAppUpdateOverlayDialog(
             installedVersionName = BuildConfig.VERSION_NAME,
             installedVersionCode = BuildConfig.VERSION_CODE,

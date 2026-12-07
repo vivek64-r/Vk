@@ -125,10 +125,22 @@ data class AppSettings(
     val updateTitle: String = "Naya Update Taiyar Hai!",
     val updateNotes: String = "",
     val updateDownloadUrl: String = "",
+    val liveBundleVersion: Int = 1,
+    val liveUpdateEnabled: Boolean = false,
+    val liveUpdateTitle: String = "Live In-App Update Taiyar Hai!",
+    val liveUpdateNotes: String = "",
+    val liveFeatureFlagsJson: String = "",
+    val liveHomeCardsJson: String = "",
     val termsSummary: String = "All community posts, tasks, creator records, and payouts follow yteem moderation and verification rules.",
     val privacySummary: String = "Your private profile, login credentials, direct support messages, wallet balance, and work history are strictly isolated.",
     val updatedAt: AppTimestamp? = null
-)
+) {
+    val parsedLiveFeatureFlags: LiveFeatureFlags
+        get() = LiveUpdateConfigCodec.parseFeatureFlags(liveFeatureFlagsJson)
+
+    val parsedLiveHomeCards: List<LiveHomeCard>
+        get() = LiveUpdateConfigCodec.parseHomeCards(liveHomeCardsJson)
+}
 
 object AppUpdateEvaluator {
     private val HTTPS_URL_REGEX = Regex("^https://[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}(?:/[^\\s]*)?$")
