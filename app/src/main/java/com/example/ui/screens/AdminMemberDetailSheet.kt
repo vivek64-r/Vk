@@ -65,13 +65,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.input.KeyboardType
+import com.example.data.model.AdminPermission
+import com.example.data.model.AdminRbacPolicy
+import com.example.data.model.BossRequest
+import com.example.data.model.Conversation
 import com.example.data.model.CreatorLevelCalculator
 import com.example.data.model.CreatorRecord
 import com.example.data.model.InstagramStoryRewardChart
 import com.example.data.model.MemberRole
 import com.example.data.model.MemberStatus
+import com.example.data.model.SubmissionStatus
 import com.example.data.model.SupportTicket
 import com.example.data.model.TaskStatus
+import com.example.data.model.TaskSubmission
 import com.example.data.model.TicketStatus
 import com.example.data.model.TxDirection
 import com.example.data.model.UserProfile
@@ -99,8 +105,9 @@ import com.example.ui.viewmodel.WorkViewModel
 
 private enum class MemberInspectSection(val label: String) {
     OVERVIEW("Overview"),
-    WORK("Work & Tasks"),
-    PAYMENTS("Wallet & Pay"),
+    WORK("Work & Subs"),
+    PAYMENTS("Finance"),
+    AI_360("AI & Comms"),
     MANAGE("Controls")
 }
 
@@ -123,10 +130,17 @@ fun AdminMemberDetailSheet(
     onQuickPayWallet: (UserProfile, Wallet) -> Unit,
     onReviewTask: (WorkTask) -> Unit,
     onProcessWithdrawal: (WithdrawalRequest) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    memberSubmissions: List<TaskSubmission> = emptyList(),
+    memberConversation: Conversation? = null,
+    memberBossRequests: List<BossRequest> = emptyList(),
+    onToggleMemberAi: ((Boolean) -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var activeSection by remember { mutableStateOf(MemberInspectSection.OVERVIEW) }
+    val canViewFinance = AdminRbacPolicy.hasPermission(adminActor, AdminPermission.VIEW_FINANCE)
+    val canManageFinance = AdminRbacPolicy.hasPermission(adminActor, AdminPermission.MANAGE_FINANCE)
+    val canManageTasks = AdminRbacPolicy.hasPermission(adminActor, AdminPermission.MANAGE_TASKS)
 
     val openTasksCount = memberTasks.count {
         it.statusEnum in listOf(
@@ -208,25 +222,29 @@ fun AdminMemberDetailSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Button(
-                    onClick = { onQuickAssignTask(member) },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
-                ) {
-                    Icon(Icons.Filled.AddTask, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Assign Work", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                if (canManageTasks) {
+                    Button(
+                        onClick = { onQuickAssignTask(member) },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+                    ) {
+                        Icon(Icons.Filled.AddTask, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Assign Work", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                    }
                 }
-                Button(
-                    onClick = { onQuickPayWallet(member, wallet) },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
-                ) {
-                    Icon(Icons.Filled.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Pay / Adjust", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                if (canManageFinance) {
+                    Button(
+                        onClick = { onQuickPayWallet(member, wallet) },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+                    ) {
+                        Icon(Icons.Filled.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Pay / Adjust", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                    }
                 }
                 OutlinedButton(
                     onClick = {
@@ -446,6 +464,98 @@ fun AdminMemberDetailSheet(
                     }
 
                     MemberInspectSection.PAYMENTS -> {
+                        if (!canViewFinance) {
+                            EmptyStateView(
+                                title = "Financial Access Restricted",
+                                subtitle = "Your Admin role (${adminActor.adminRoleEnum.displayName}) does not have permission to view member financial records."
+                            )
+                        } else {
+                            LazyColumn(
+                                contentPadding = PaddingValues(bottom = 24.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                item {
+                                    SectionCard {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column {
+                                                Text("Available Balance", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                Text("₹${wallet.availableBalance}", style = MaterialTheme.typography.headlineMedium, fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold, color = StatusSuccess)
+                                            }
+                                            if (canManageFinance) {
+                                                Button(onClick = { onQuickPayWallet(member, wallet) }) {
+                                                    Icon(Icons.Filled.AccountBalanceWallet, null, modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text("Credit / Deduct")
+                                                }
+                                            }
+                                        }
+                                        Spacer(Modifier.height(10.dp))
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                                        Spacer(Modifier.height(10.dp))
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            InfoCompact("Earned", "₹${wallet.totalEarning}")
+                                            InfoCompact("Pending", "₹${wallet.pendingWithdrawal}")
+                                            InfoCompact("Withdrawn", "₹${wallet.totalWithdrawn}")
+                                            InfoCompact("Bonus", "₹${wallet.bonusReceived}")
+                                        }
+                                    }
+                                }
+
+                                if (memberWithdrawals.isNotEmpty()) {
+                                    item { Text("Payout Requests (${memberWithdrawals.size})", style = MaterialTheme.typography.titleSmall) }
+                                    items(memberWithdrawals, key = { "mwd_${it.id}" }) { wd ->
+                                        SectionCard(contentPadding = PaddingValues(14.dp)) {
+                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                                Column {
+                                                    Text("${wd.requestCode} · ₹${wd.amount}", style = MaterialTheme.typography.titleSmall, fontFamily = JetBrainsMonoFamily)
+                                                    Text(formatTimestamp(wd.createdAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
+                                                if (canManageFinance && wd.statusEnum in listOf(WithdrawalStatus.PENDING, WithdrawalStatus.APPROVED, WithdrawalStatus.PROCESSING)) {
+                                                    Button(onClick = { onProcessWithdrawal(wd) }) { Text("Process") }
+                                                } else {
+                                                    StatusPill(wd.status, if (wd.statusEnum == WithdrawalStatus.PAID) BadgeTone.SUCCESS else BadgeTone.ERROR)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                item { Text("Wallet Transactions (${memberTransactions.size})", style = MaterialTheme.typography.titleSmall) }
+                                if (memberTransactions.isEmpty()) {
+                                    item { EmptyStateView("No transactions yet", "Pay, bonus, or work reward entries appear here.") }
+                                } else {
+                                    items(memberTransactions.take(20), key = { "mtx_${it.id}" }) { tx ->
+                                        val isCredit = tx.directionEnum == TxDirection.CREDIT
+                                        SectionCard(contentPadding = PaddingValues(14.dp)) {
+                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text("${tx.txCode} · ${tx.reasonCategory.replace('_', ' ')}", style = MaterialTheme.typography.titleSmall)
+                                                    if (tx.reasonNote.isNotBlank()) {
+                                                        Text(tx.reasonNote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    }
+                                                    Text(formatTimestamp(tx.createdAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
+                                                Text(
+                                                    "${if (isCredit) "+" else "-"}₹${tx.amount}",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontFamily = JetBrainsMonoFamily,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (isCredit) StatusSuccess else StatusError
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    MemberInspectSection.AI_360 -> {
+                        val aiActive = memberConversation?.isAiActive ?: true
                         LazyColumn(
                             contentPadding = PaddingValues(bottom = 24.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -457,70 +567,76 @@ fun AdminMemberDetailSheet(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Column {
-                                            Text("Available Balance", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                            Text("₹${wallet.availableBalance}", style = MaterialTheme.typography.headlineMedium, fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold, color = StatusSuccess)
-                                        }
-                                        Button(onClick = { onQuickPayWallet(member, wallet) }) {
-                                            Icon(Icons.Filled.AccountBalanceWallet, null, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("Credit / Deduct")
-                                        }
-                                    }
-                                    Spacer(Modifier.height(10.dp))
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-                                    Spacer(Modifier.height(10.dp))
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        InfoCompact("Earned", "₹${wallet.totalEarning}")
-                                        InfoCompact("Pending", "₹${wallet.pendingWithdrawal}")
-                                        InfoCompact("Withdrawn", "₹${wallet.totalWithdrawn}")
-                                        InfoCompact("Bonus", "₹${wallet.bonusReceived}")
-                                    }
-                                }
-                            }
-
-                            if (memberWithdrawals.isNotEmpty()) {
-                                item { Text("Payout Requests (${memberWithdrawals.size})", style = MaterialTheme.typography.titleSmall) }
-                                items(memberWithdrawals, key = { "mwd_${it.id}" }) { wd ->
-                                    SectionCard(contentPadding = PaddingValues(14.dp)) {
-                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                            Column {
-                                                Text("${wd.requestCode} · ₹${wd.amount}", style = MaterialTheme.typography.titleSmall, fontFamily = JetBrainsMonoFamily)
-                                                Text(formatTimestamp(wd.createdAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                            }
-                                            if (wd.statusEnum in listOf(WithdrawalStatus.PENDING, WithdrawalStatus.APPROVED, WithdrawalStatus.PROCESSING)) {
-                                                Button(onClick = { onProcessWithdrawal(wd) }) { Text("Process") }
-                                            } else {
-                                                StatusPill(wd.status, if (wd.statusEnum == WithdrawalStatus.PAID) BadgeTone.SUCCESS else BadgeTone.ERROR)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            item { Text("Wallet Transactions (${memberTransactions.size})", style = MaterialTheme.typography.titleSmall) }
-                            if (memberTransactions.isEmpty()) {
-                                item { EmptyStateView("No transactions yet", "Pay, bonus, or work reward entries appear here.") }
-                            } else {
-                                items(memberTransactions.take(20), key = { "mtx_${it.id}" }) { tx ->
-                                    val isCredit = tx.directionEnum == TxDirection.CREDIT
-                                    SectionCard(contentPadding = PaddingValues(14.dp)) {
-                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text("${tx.txCode} · ${tx.reasonCategory.replace('_', ' ')}", style = MaterialTheme.typography.titleSmall)
-                                                if (tx.reasonNote.isNotBlank()) {
-                                                    Text(tx.reasonNote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                }
-                                                Text(formatTimestamp(tx.createdAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                            }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("Yteem Helper AI Activity", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                                             Text(
-                                                "${if (isCredit) "+" else "-"}₹${tx.amount}",
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontFamily = JetBrainsMonoFamily,
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (isCredit) StatusSuccess else StatusError
+                                                text = if (aiActive) "Automatic AI replies ON" else "AI Paused · Human Takeover",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (aiActive) StatusSuccess else StatusWarning
                                             )
                                         }
+                                        if (onToggleMemberAi != null) {
+                                            Switch(
+                                                checked = aiActive,
+                                                onCheckedChange = { onToggleMemberAi(it) },
+                                                modifier = Modifier.testTag("user360_ai_toggle")
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    InfoLine("Preferred Language", member.preferredLanguageEnum.nativeLabel)
+                                    InfoLine("Last AI Reply", formatTimestamp(memberConversation?.lastAiReplyAt))
+                                    InfoLine("Handoff Status", memberConversation?.handoffStatus?.uppercase() ?: "NONE")
+                                    memberConversation?.categoryEnum?.let { cat ->
+                                        InfoLine("AI Category", cat.displayName)
+                                    }
+                                    memberConversation?.moodSignalEnum?.let { mood ->
+                                        InfoLine("Approx. Mood Signal", mood.adminLabel)
+                                    }
+                                    if (!memberConversation?.aiShortSummary.isNullOrBlank()) {
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(
+                                            text = "Conversation Summary: ${memberConversation?.aiShortSummary}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+
+                            item {
+                                SectionCard {
+                                    Text("Creator Task Submissions (${memberSubmissions.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                    Spacer(Modifier.height(8.dp))
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        MiniStatSurface("Approved", "${memberSubmissions.count { it.statusEnum == SubmissionStatus.APPROVED }}", StatusSuccess, Modifier.weight(1f))
+                                        MiniStatSurface("Pending", "${memberSubmissions.count { it.statusEnum == SubmissionStatus.PENDING }}", StatusWarning, Modifier.weight(1f))
+                                        MiniStatSurface("Rejected", "${memberSubmissions.count { it.statusEnum == SubmissionStatus.REJECTED }}", StatusError, Modifier.weight(1f))
+                                    }
+                                    memberSubmissions.take(4).forEach { sub ->
+                                        Spacer(Modifier.height(6.dp))
+                                        InfoLine("${sub.submissionCode} · ${sub.platform}", "${sub.status} · ₹${sub.calculatedReward}")
+                                    }
+                                }
+                            }
+
+                            item {
+                                Text("Boss Communication Requests (${memberBossRequests.size})", style = MaterialTheme.typography.titleSmall)
+                            }
+                            if (memberBossRequests.isEmpty()) {
+                                item {
+                                    EmptyStateView("No Boss Requests", "Direct chat, calls, meetings, complaints, and suggestions appear here.")
+                                }
+                            } else {
+                                items(memberBossRequests.take(10), key = { "mbr_${it.id}" }) { req ->
+                                    SectionCard(contentPadding = PaddingValues(12.dp)) {
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text("${req.requestCode} · ${req.typeEnum.shortLabel}", style = MaterialTheme.typography.titleSmall)
+                                            StatusPill(req.status.uppercase(), if (req.statusEnum.isTerminal) BadgeTone.SUCCESS else BadgeTone.WARNING)
+                                        }
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(req.description, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Text(formatTimestamp(req.createdAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
                             }

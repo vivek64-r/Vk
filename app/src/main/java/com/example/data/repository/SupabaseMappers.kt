@@ -1,12 +1,24 @@
 package com.example.data.repository
 
 import com.example.data.model.AdminUserNote
+import com.example.data.model.AiActionLog
+import com.example.data.model.AiFollowUp
+import com.example.data.model.AiMessageAlert
+import com.example.data.model.AiTelemetryLog
 import com.example.data.model.Announcement
 import com.example.data.model.AppNotification
 import com.example.data.model.AppSettings
 import com.example.data.model.AppTimestamp
 import com.example.data.model.AuditLog
+import com.example.data.model.BossReminder
+import com.example.data.model.BossRequest
+import com.example.data.model.CommHistoryEvent
 import com.example.data.model.Conversation
+import com.example.data.model.DailyReportSnapshot
+import com.example.data.model.KnowledgeArticle
+import com.example.data.model.KnowledgeVersion
+import com.example.data.model.MessagePriorityCategory
+import com.example.data.model.SuspiciousActivityAlert
 import com.example.data.model.CreatorRecord
 import com.example.data.model.DirectMessage
 import com.example.data.model.PersonalNote
@@ -63,6 +75,20 @@ internal fun JSONObject.toAppSettings(): AppSettings = AppSettings(
     minWithdrawalAmount = optLong("min_withdrawal_amount", 100L),
     supportReplyTargetHours = optLong("support_reply_target_hours", 2L),
     telegramUrl = optStr("telegram_url", "https://t.me/yteemofficial").ifBlank { "https://t.me/yteemofficial" },
+    bossMeetingStartTime = optStr("boss_meeting_start_time", "10:10").ifBlank { "10:10" },
+    bossMeetingEndTime = optStr("boss_meeting_end_time", "16:00").ifBlank { "16:00" },
+    bossTimezone = optStr("boss_timezone", "Asia/Kolkata").ifBlank { "Asia/Kolkata" },
+    bossMeetingDurationMins = optInt("boss_meeting_duration_mins", 15).coerceIn(5, 120),
+    bossMeetingBufferMins = optInt("boss_meeting_buffer_mins", 5).coerceIn(0, 60),
+    bossCallsEnabled = optBoolean("boss_calls_enabled", true),
+    globalAiEnabled = optBoolean("global_ai_enabled", true),
+    defaultNewUserAiEnabled = optBoolean("default_new_user_ai_enabled", true),
+    smartReplyEnabled = optBoolean("smart_reply_enabled", true),
+    dailyReportTimeIst = optStr("daily_report_time_ist", "21:00").ifBlank { "21:00" },
+    alertEnabledCategories = optStringList("alert_enabled_categories")
+        .ifEmpty { MessagePriorityCategory.DEFAULT_TRIGGER_CATEGORIES },
+    followupDelayHours = optInt("followup_delay_hours", 24).coerceIn(1, 168),
+    referralCommissionAmount = optLong("referral_commission_amount", 50L).coerceAtLeast(0L),
     termsSummary = optStr("terms_summary", AppSettings().termsSummary),
     privacySummary = optStr("privacy_summary", AppSettings().privacySummary),
     updatedAt = optTs("updated_at")
@@ -94,6 +120,9 @@ internal fun JSONObject.toUserProfile(): UserProfile = UserProfile(
     notifyPosts = optBoolean("notify_posts", true),
     notifyWork = optBoolean("notify_work", true),
     notifyWallet = optBoolean("notify_wallet", true),
+    preferredLanguage = optStr("preferred_language", "auto").ifBlank { "auto" },
+    adminRole = optStr("admin_role", if (optStr("role", "MEMBER").equals("ADMIN", true)) "SUPER_ADMIN" else "MEMBER"),
+    lastActiveAt = optTs("last_active_at"),
     joinedAt = optTs("joined_at"),
     updatedAt = optTs("updated_at")
 )
@@ -166,7 +195,55 @@ internal fun JSONObject.toConversation(): Conversation = Conversation(
     unreadByAdmin = optLong("unread_by_admin", 0L),
     unreadByMember = optLong("unread_by_member", 0L),
     pinned = optBoolean("pinned", false),
+    aiEnabled = optBoolean("ai_enabled", true),
+    aiMode = optStr("ai_mode", "automatic"),
+    handoffStatus = optStr("handoff_status", "none"),
+    aiUpdatedBy = optNullableStr("ai_updated_by"),
+    aiUpdatedAt = optTs("ai_updated_at"),
+    lastAiReplyAt = optTs("last_ai_reply_at"),
+    aiGenerationNonce = optLong("ai_generation_nonce", 0L),
+    moodSignal = optNullableStr("mood_signal"),
+    conversationCategory = optNullableStr("conversation_category"),
+    priorityLevel = optNullableStr("priority_level"),
+    aiShortSummary = optNullableStr("ai_short_summary"),
+    lastAiError = optNullableStr("last_ai_error"),
     updatedAt = optTs("updated_at")
+)
+
+internal fun JSONObject.toBossRequest(): BossRequest = BossRequest(
+    id = optStr("id"),
+    requestCode = optStr("request_code", "REQ0001"),
+    memberUid = optStr("member_uid"),
+    memberCode = optStr("member_code"),
+    memberName = optStr("member_name"),
+    memberPhone = optStr("member_phone"),
+    requestType = optStr("request_type", "DIRECT_CHAT"),
+    category = optStr("category"),
+    description = optStr("description"),
+    relatedRefId = optNullableStr("related_ref_id"),
+    attachmentData = optNullableStr("attachment_data"),
+    status = optStr("status", "pending"),
+    scheduledStartAt = optTs("scheduled_start_at"),
+    scheduledEndAt = optTs("scheduled_end_at"),
+    meetingDurationMins = optInt("meeting_duration_mins", 15),
+    meetingBufferMins = optInt("meeting_buffer_mins", 5),
+    adminReply = optNullableStr("admin_reply"),
+    internalNotes = optNullableStr("internal_notes"),
+    handledByUid = optNullableStr("handled_by_uid"),
+    createdAt = optTs("created_at"),
+    updatedAt = optTs("updated_at")
+)
+
+internal fun JSONObject.toCommHistoryEvent(): CommHistoryEvent = CommHistoryEvent(
+    id = optStr("id"),
+    memberUid = optStr("member_uid"),
+    memberCode = optStr("member_code"),
+    memberName = optStr("member_name"),
+    requestId = optNullableStr("request_id"),
+    eventType = optStr("event_type"),
+    actorRole = optStr("actor_role", "MEMBER"),
+    summary = optStr("summary"),
+    createdAt = optTs("created_at")
 )
 
 internal fun JSONObject.toDirectMessage(): DirectMessage = DirectMessage(
@@ -409,3 +486,135 @@ internal fun JSONObject.toTaskSubmission(): TaskSubmission = TaskSubmission(
     createdAt = optTs("created_at"),
     updatedAt = optTs("updated_at")
 )
+
+internal fun JSONObject.toAiMessageAlert(): AiMessageAlert = AiMessageAlert(
+    id = optStr("id"),
+    sourceMessageId = optStr("source_message_id"),
+    memberUid = optStr("member_uid"),
+    memberCode = optStr("member_code"),
+    memberName = optStr("member_name"),
+    messagePreview = optStr("message_preview"),
+    category = optStr("category", "IMPORTANT"),
+    priority = optStr("priority", "MEDIUM"),
+    moodSignal = optNullableStr("mood_signal"),
+    aiSummary = optNullableStr("ai_summary"),
+    reviewed = optBoolean("reviewed", false),
+    reviewedByUid = optNullableStr("reviewed_by_uid"),
+    reviewedAt = optTs("reviewed_at"),
+    createdAt = optTs("created_at")
+)
+
+internal fun JSONObject.toBossReminder(): BossReminder = BossReminder(
+    id = optStr("id"),
+    createdByUid = optStr("created_by_uid"),
+    title = optStr("title"),
+    description = optStr("description"),
+    remindAt = optTs("remind_at"),
+    timezone = optStr("timezone", "Asia/Kolkata").ifBlank { "Asia/Kolkata" },
+    recurrence = optStr("recurrence", "NONE"),
+    status = optStr("status", "PENDING"),
+    sourcePrompt = optNullableStr("source_prompt"),
+    linkedMemberUid = optNullableStr("linked_member_uid"),
+    completedAt = optTs("completed_at"),
+    createdAt = optTs("created_at"),
+    updatedAt = optTs("updated_at")
+)
+
+internal fun JSONObject.toKnowledgeArticle(): KnowledgeArticle = KnowledgeArticle(
+    id = optStr("id"),
+    title = optStr("title"),
+    category = optStr("category", "General"),
+    content = optStr("content"),
+    status = optStr("status", "DRAFT"),
+    versionNumber = optInt("version_number", 1).coerceAtLeast(1),
+    hasConflict = optBoolean("has_conflict", false),
+    conflictNote = optNullableStr("conflict_note"),
+    updatedByUid = optNullableStr("updated_by_uid"),
+    updatedByName = optNullableStr("updated_by_name"),
+    createdAt = optTs("created_at"),
+    updatedAt = optTs("updated_at")
+)
+
+internal fun JSONObject.toKnowledgeVersion(): KnowledgeVersion = KnowledgeVersion(
+    id = optStr("id"),
+    articleId = optStr("article_id"),
+    versionNumber = optInt("version_number", 1),
+    title = optStr("title"),
+    category = optStr("category", "General"),
+    content = optStr("content"),
+    status = optStr("status", "DRAFT"),
+    editedByUid = optNullableStr("edited_by_uid"),
+    editedByName = optNullableStr("edited_by_name"),
+    createdAt = optTs("created_at")
+)
+
+internal fun JSONObject.toAiFollowUp(): AiFollowUp = AiFollowUp(
+    id = optStr("id"),
+    dedupeKey = optStr("dedupe_key"),
+    followupType = optStr("followup_type", "SUPPORT"),
+    memberUid = optStr("member_uid"),
+    memberCode = optStr("member_code"),
+    memberName = optStr("member_name"),
+    refId = optNullableStr("ref_id"),
+    message = optStr("message"),
+    scheduledFor = optTs("scheduled_for"),
+    status = optStr("status", "SCHEDULED"),
+    sentAt = optTs("sent_at"),
+    createdAt = optTs("created_at"),
+    updatedAt = optTs("updated_at")
+)
+
+internal fun JSONObject.toSuspiciousActivityAlert(): SuspiciousActivityAlert = SuspiciousActivityAlert(
+    id = optStr("id"),
+    dedupeKey = optStr("dedupe_key"),
+    memberUid = optStr("member_uid"),
+    memberCode = optStr("member_code"),
+    memberName = optStr("member_name"),
+    signalType = optStr("signal_type", "DUPLICATE_LINK"),
+    severity = optStr("severity", "MEDIUM"),
+    summary = optStr("summary"),
+    evidenceJson = optStr("evidence_json"),
+    status = optStr("status", "OPEN"),
+    adminNotes = optNullableStr("admin_notes"),
+    reviewedByUid = optNullableStr("reviewed_by_uid"),
+    reviewedAt = optTs("reviewed_at"),
+    createdAt = optTs("created_at"),
+    updatedAt = optTs("updated_at")
+)
+
+internal fun JSONObject.toAiTelemetryLog(): AiTelemetryLog = AiTelemetryLog(
+    id = optStr("id"),
+    memberUid = optNullableStr("member_uid"),
+    memberCode = optNullableStr("member_code"),
+    featureType = optStr("feature_type", "USER_CHAT"),
+    modelUsed = optStr("model_used"),
+    success = optBoolean("success", true),
+    escalated = optBoolean("escalated", false),
+    latencyMs = optLong("latency_ms", 0L),
+    detectedLanguage = optNullableStr("detected_language"),
+    errorMessage = optNullableStr("error_message"),
+    createdAt = optTs("created_at")
+)
+
+internal fun JSONObject.toAiActionLog(): AiActionLog = AiActionLog(
+    id = optStr("id"),
+    adminUid = optStr("admin_uid"),
+    adminName = optStr("admin_name"),
+    commandText = optStr("command_text"),
+    actionType = optStr("action_type", "READ_QUERY"),
+    isSensitive = optBoolean("is_sensitive", false),
+    confirmed = optBoolean("confirmed", false),
+    resultSummary = optStr("result_summary"),
+    createdAt = optTs("created_at")
+)
+
+internal fun JSONObject.toDailyReportSnapshot(): DailyReportSnapshot = DailyReportSnapshot(
+    id = optStr("id"),
+    reportDate = optStr("report_date"),
+    periodLabel = optStr("period_label", "Today"),
+    metricsJson = optStr("metrics_json"),
+    executiveSummary = optStr("executive_summary"),
+    generatedByUid = optNullableStr("generated_by_uid"),
+    createdAt = optTs("created_at")
+)
+

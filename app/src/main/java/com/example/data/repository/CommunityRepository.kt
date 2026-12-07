@@ -2,6 +2,7 @@ package com.example.data.repository
 
 import com.example.data.model.AppTimestamp
 import com.example.data.model.AttachmentType
+import com.example.data.model.ChatSendResult
 import com.example.data.model.Conversation
 import com.example.data.model.DirectMessage
 import com.example.data.model.MemberRole
@@ -44,80 +45,91 @@ class CommunityRepository(
         attachmentData: String? = null,
         replyTo: DirectMessage? = null,
         existingConversation: Conversation? = null
-    ): Result<Unit> = try {
-        val uid = client.requireUid()
+    ): Result<ChatSendResult> = try {
+        client.requireUid()
         val cleanText = text.trim().take(3000)
         require(cleanText.isNotEmpty() || attachmentType != AttachmentType.NONE) {
             "Message or attachment is required"
         }
 
-        val senderRole = if (senderIsAdmin) MemberRole.ADMIN.name else MemberRole.MEMBER.name
-        val preview = when {
-            cleanText.isNotEmpty() -> cleanText.take(120)
-            attachmentType == AttachmentType.DOCUMENT -> "Document: ${attachmentName ?: "File"}"
-            attachmentType == AttachmentType.SCREENSHOT -> "Sent a screenshot"
-            else -> "Sent a photo"
-        }
-
-        val unreadAdmin = if (senderIsAdmin) 0L else ((existingConversation?.unreadByAdmin ?: 0L) + 1L)
-        val unreadMember = if (senderIsAdmin) ((existingConversation?.unreadByMember ?: 0L) + 1L) else 0L
-
-        client.insert(
-            table = "yteem_conversations",
-            body = JSONObject().apply {
-                put("member_uid", targetMemberUid)
-                put("member_code", targetMemberCode)
-                put("member_name", targetMemberName)
-                if (!targetMemberPhoto.isNullOrBlank()) put("member_photo_url", targetMemberPhoto)
-                put("last_message", preview)
-                put("last_sender_role", senderRole)
-                put("unread_by_admin", unreadAdmin)
-                put("unread_by_member", unreadMember)
-                put("pinned", existingConversation?.pinned ?: false)
-                put("updated_at", AppTimestamp.now().toIsoString())
-            },
-            upsert = true,
-            onConflict = "member_uid"
-        )
-
-        client.insert(
-            table = "yteem_messages",
-            body = JSONObject().apply {
-                put("member_uid", targetMemberUid)
-                put("sender_uid", uid)
-                put("sender_name", sender.fullName.ifBlank { "Member" })
-                put("sender_role", senderRole)
-                put("text", cleanText)
-                put("attachment_type", attachmentType.name)
-                if (!attachmentName.isNullOrBlank()) put("attachment_name", attachmentName.take(200))
-                if (!attachmentData.isNullOrBlank()) put("attachment_data", attachmentData)
+        val raw = client.rpc(
+            "yteem_send_chat_message",
+            JSONObject().apply {
+                put("p_target_member_uid", targetMemberUid)
+                put("p_text", cleanText)
+                put("p_attachment_type", attachmentType.name)
+                if (!attachmentName.isNullOrBlank()) put("p_attachment_name", attachmentName.take(200))
+                if (!attachmentData.isNullOrBlank()) put("p_attachment_data", attachmentData)
                 if (replyTo != null) {
-                    put("reply_to_id", replyTo.id)
-                    put("reply_to_snippet", replyTo.text.ifBlank { replyTo.attachmentType }.take(140))
+                    put("p_reply_to_id", replyTo.id)
+                    put("p_reply_to_snippet", replyTo.text.ifBlank { replyTo.attachmentType }.take(140))
                 }
-                put("seen", false)
-                put("pinned", false)
             }
         )
-
-        if (senderIsAdmin && targetMemberUid != uid) {
-            client.insert(
-                "yteem_notifications",
-                JSONObject().apply {
-                    put("member_uid", targetMemberUid)
-                    put("type", "ADMIN_MESSAGE")
-                    put("title", "New Support Message")
-                    put("body", preview)
-                    put("ref_id", targetMemberUid)
-                    put("read", false)
-                }
+        val json = if (raw.isBlank()) JSONObject() else JSONObject(raw)
+        client.notifyDataChanged()
+        Result.success(
+            ChatSendResult(
+                messageId = json.optString("message_id", ""),
+                aiAllowed = json.optBoolean("ai_allowed", false),
+                aiGenerationNonce = json.optLong("ai_generation_nonce", 0L)
             )
-        }
-        Result.success(Unit)
+        )
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         handleFirestoreError(e, OperationType.CREATE, "yteem_messages")
+        Result.failure(e)
+    }
+
+    suspend fun postAiReply(
+        memberUid: String,
+        replyText: String,
+        expectedNonce: Long
+    ): Result<Boolean> = try {
+        client.requireUid()
+        val raw = client.rpc(
+            "yteem_post_ai_reply",
+            JSONObject().apply {
+                put("p_member_uid", memberUid)
+                put("p_reply_text", replyText.trim().take(3000))
+                put("p_expected_nonce", expectedNonce)
+            }
+        )
+        val json = if (raw.isBlank()) JSONObject() else JSONObject(raw)
+        val committed = json.optBoolean("committed", false)
+        if (committed) {
+            client.notifyDataChanged()
+        }
+        Result.success(committed)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.CREATE, "yteem_post_ai_reply")
+        Result.failure(e)
+    }
+
+    suspend fun adminSetUserAi(
+        memberUid: String,
+        enabled: Boolean,
+        mode: String? = null,
+        handoffStatus: String? = null
+    ): Result<Unit> = try {
+        client.requireUid()
+        client.rpc(
+            "yteem_admin_set_user_ai",
+            JSONObject().apply {
+                put("p_member_uid", memberUid)
+                put("p_ai_enabled", enabled)
+                if (!mode.isNullOrBlank()) put("p_ai_mode", mode)
+                if (!handoffStatus.isNullOrBlank()) put("p_handoff_status", handoffStatus)
+            }
+        )
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "yteem_admin_set_user_ai")
         Result.failure(e)
     }
 
@@ -128,18 +140,22 @@ class CommunityRepository(
         conversation: Conversation?
     ): Result<Unit> = try {
         client.requireUid()
-        val targetSenderRole = if (viewerIsAdmin) MemberRole.MEMBER.name else MemberRole.ADMIN.name
-        val unseen = messages.filter { !it.seen && it.senderRole == targetSenderRole }
+        val unseen = if (viewerIsAdmin) {
+            messages.filter { !it.seen && it.senderRole == MemberRole.MEMBER.name }
+        } else {
+            messages.filter { !it.seen && (it.senderRole == MemberRole.ADMIN.name || it.senderRole == "AI") }
+        }
         val unreadCount = if (viewerIsAdmin) (conversation?.unreadByAdmin ?: 0L) else (conversation?.unreadByMember ?: 0L)
         if (unseen.isEmpty() && unreadCount == 0L) {
             return Result.success(Unit)
         }
         if (unseen.isNotEmpty()) {
+            val roleFilter = if (viewerIsAdmin) "eq.${MemberRole.MEMBER.name}" else "in.(${MemberRole.ADMIN.name},AI)"
             client.update(
                 "yteem_messages",
                 listOf(
                     "member_uid" to "eq.$memberUid",
-                    "sender_role" to "eq.$targetSenderRole",
+                    "sender_role" to roleFilter,
                     "seen" to "eq.false"
                 ),
                 JSONObject().apply {

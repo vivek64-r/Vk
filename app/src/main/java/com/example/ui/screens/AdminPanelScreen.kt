@@ -137,11 +137,34 @@ import com.example.ui.theme.VipGoldBright
 import com.example.ui.theme.VipMagenta
 import com.example.ui.theme.VipObsidian
 import com.example.ui.theme.VipObsidianMid
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Assessment
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.NavigationDrawerItemDefaults
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.rememberCoroutineScope
+import com.example.data.model.AdminPermission
+import com.example.data.model.AdminRbacPolicy
+import com.example.data.model.ControlCenterSection
 import com.example.ui.viewmodel.AdminViewModel
+import com.example.ui.viewmodel.BossControlViewModel
+import com.example.ui.viewmodel.CommunityViewModel
 import com.example.ui.viewmodel.HomeFeedViewModel
 import com.example.ui.viewmodel.UiState
 import com.example.ui.viewmodel.WalletViewModel
 import com.example.ui.viewmodel.WorkViewModel
+import kotlinx.coroutines.launch
 
 private enum class AdminTab(val label: String, val icon: ImageVector) {
     OVERVIEW("Home", Icons.Filled.Dashboard),
@@ -156,13 +179,17 @@ fun AdminPanelScreen(
     adminActor: UserProfile,
     currentAdminIdentifier: String,
     unreadInboxCount: Int,
+    pendingBossRequestsCount: Int = 0,
     settings: AppSettings,
     supportTickets: List<SupportTicket>,
     adminViewModel: AdminViewModel,
     feedViewModel: HomeFeedViewModel,
     workViewModel: WorkViewModel,
     walletViewModel: WalletViewModel,
+    communityViewModel: CommunityViewModel,
+    bossControlViewModel: BossControlViewModel,
     onOpenInbox: () -> Unit,
+    onOpenBossCenter: () -> Unit = {},
     onMessageMember: (String) -> Unit,
     onUpdateAdminCredentials: (newIdentifier: String, newPassword: String, onError: (String) -> Unit, onSuccess: () -> Unit) -> Unit,
     onShowToast: (String) -> Unit,
@@ -183,6 +210,12 @@ fun AdminPanelScreen(
     val walletsState by walletViewModel.allWallets.collectAsStateWithLifecycle()
     val txState by walletViewModel.transactions.collectAsStateWithLifecycle()
     val wdState by walletViewModel.withdrawals.collectAsStateWithLifecycle()
+    val allConvsState by communityViewModel.allConversations.collectAsStateWithLifecycle()
+    val allBossReqsState by communityViewModel.allBossRequests.collectAsStateWithLifecycle()
+
+    val importantAlerts by bossControlViewModel.importantAlerts.collectAsStateWithLifecycle()
+    val bossReminders by bossControlViewModel.bossReminders.collectAsStateWithLifecycle()
+    val suspiciousAlerts by bossControlViewModel.suspiciousAlerts.collectAsStateWithLifecycle()
 
     val members = (membersState as? UiState.Success)?.data ?: emptyList()
     val reports = (reportsState as? UiState.Success)?.data ?: emptyList()
@@ -197,13 +230,19 @@ fun AdminPanelScreen(
     val wallets = (walletsState as? UiState.Success)?.data ?: emptyList()
     val transactions = (txState as? UiState.Success)?.data ?: emptyList()
     val withdrawals = (wdState as? UiState.Success)?.data ?: emptyList()
+    val conversations = (allConvsState as? UiState.Success)?.data ?: emptyList()
+    val bossRequests = (allBossReqsState as? UiState.Success)?.data ?: emptyList()
 
     var activeTab by remember { mutableStateOf(AdminTab.OVERVIEW) }
+    var activeControlOverlay by remember { mutableStateOf<ControlCenterSection?>(null) }
     var memberFilterSeed by remember { mutableStateOf("ALL") }
     var workModeSeed by remember { mutableStateOf("CAMPAIGNS") }
     var workTaskFilterSeed by remember { mutableStateOf("ALL") }
     var paymentModeSeed by remember { mutableStateOf("WITHDRAWALS") }
     var usersSubSeed by remember { mutableStateOf("MEMBERS") }
+
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val drawerScope = rememberCoroutineScope()
 
     // Shared 360° Inspector & Quick-Action Modals
     var inspectingMember by remember { mutableStateOf<UserProfile?>(null) }
@@ -221,25 +260,202 @@ fun AdminPanelScreen(
     }
     val openDeskCount = reports.count { it.status == ReportStatus.OPEN.name } +
         supportTickets.count { it.statusEnum != TicketStatus.RESOLVED }
+    val unreviewedAlertsCount = importantAlerts.count { !it.reviewed }
+    val overdueRemindersCount = bossReminders.count { it.isOverdue(System.currentTimeMillis()) }
+    val openSuspiciousCount = suspiciousAlerts.count { it.status == "OPEN" || it.status == "UNDER_REVIEW" }
 
-    Scaffold(
-        topBar = {
-            Surface(color = Color.Transparent, shadowElevation = 4.dp) {
+    fun navigateControlSection(section: ControlCenterSection) {
+        if (!AdminRbacPolicy.hasPermission(adminActor, section.requiredPermission)) {
+            onShowToast("Access restricted for ${adminActor.adminRoleEnum.displayName}.")
+            return
+        }
+        drawerScope.launch { drawerState.close() }
+        when (section) {
+            ControlCenterSection.MAIN_DASHBOARD -> {
+                activeControlOverlay = null
+                activeTab = AdminTab.OVERVIEW
+            }
+            ControlCenterSection.USER_MANAGEMENT -> {
+                activeControlOverlay = null
+                usersSubSeed = "MEMBERS"
+                activeTab = AdminTab.USERS
+            }
+            ControlCenterSection.TASK_MANAGEMENT -> {
+                activeControlOverlay = null
+                activeTab = AdminTab.WORK
+            }
+            ControlCenterSection.EARNINGS_PAYMENTS -> {
+                activeControlOverlay = null
+                activeTab = AdminTab.PAYMENTS
+            }
+            ControlCenterSection.NOTIFICATION_CENTER -> {
+                activeControlOverlay = null
+                activeTab = AdminTab.NOTIFY
+            }
+            ControlCenterSection.PLATFORM_SETTINGS -> {
+                activeControlOverlay = null
+                usersSubSeed = "SETTINGS"
+                activeTab = AdminTab.USERS
+            }
+            ControlCenterSection.BOSS_COMM_CENTER -> {
+                activeControlOverlay = null
+                onOpenBossCenter()
+            }
+            else -> {
+                activeControlOverlay = section
+            }
+        }
+    }
+
+    BackHandler(enabled = drawerState.isOpen || activeControlOverlay != null) {
+        if (drawerState.isOpen) {
+            drawerScope.launch { drawerState.close() }
+        } else {
+            activeControlOverlay = null
+        }
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet(
+                modifier = Modifier.widthIn(max = 310.dp)
+            ) {
                 Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Brush.horizontalGradient(listOf(VipObsidian, VipObsidianMid, BluePrimary)))
+                        .statusBarsPadding()
+                        .padding(16.dp)
+                ) {
+                    Text(
+                        "Boss Control Center",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "${adminActor.fullName} · ${adminActor.adminRoleEnum.displayName}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = VipGoldBright
+                    )
+                }
+                LazyColumn(
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    items(ControlCenterSection.entries, key = { it.name }) { section ->
+                        val allowed = AdminRbacPolicy.hasPermission(adminActor, section.requiredPermission)
+                        val isSelected = activeControlOverlay == section || (
+                            activeControlOverlay == null && (
+                                (section == ControlCenterSection.MAIN_DASHBOARD && activeTab == AdminTab.OVERVIEW) ||
+                                    (section == ControlCenterSection.TASK_MANAGEMENT && activeTab == AdminTab.WORK) ||
+                                    (section == ControlCenterSection.NOTIFICATION_CENTER && activeTab == AdminTab.NOTIFY) ||
+                                    (section == ControlCenterSection.EARNINGS_PAYMENTS && activeTab == AdminTab.PAYMENTS) ||
+                                    (section == ControlCenterSection.USER_MANAGEMENT && activeTab == AdminTab.USERS && usersSubSeed != "SETTINGS") ||
+                                    (section == ControlCenterSection.PLATFORM_SETTINGS && activeTab == AdminTab.USERS && usersSubSeed == "SETTINGS")
+                                )
+                            )
+                        val badgeCount = when (section) {
+                            ControlCenterSection.IMPORTANT_ALERTS -> unreviewedAlertsCount
+                            ControlCenterSection.REMINDER_CENTER -> overdueRemindersCount
+                            ControlCenterSection.SECURITY_CENTER -> openSuspiciousCount
+                            ControlCenterSection.BOSS_COMM_CENTER -> pendingBossRequestsCount
+                            ControlCenterSection.TASK_MANAGEMENT -> submittedTasksCount
+                            ControlCenterSection.EARNINGS_PAYMENTS -> activeWithdrawalsCount
+                            else -> 0
+                        }
+                        NavigationDrawerItem(
+                            label = {
+                                Column {
+                                    Text(
+                                        section.title,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        section.subtitle,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            },
+                            selected = isSelected,
+                            onClick = { navigateControlSection(section) },
+                            icon = {
+                                Icon(
+                                    imageVector = when {
+                                        !allowed -> Icons.Filled.Lock
+                                        section == ControlCenterSection.BOSS_AI_ASSISTANT -> Icons.Filled.Mic
+                                        section == ControlCenterSection.IMPORTANT_ALERTS -> Icons.Filled.Warning
+                                        section == ControlCenterSection.SECURITY_CENTER -> Icons.Filled.Security
+                                        section == ControlCenterSection.REPORT_CENTER || section == ControlCenterSection.BUSINESS_ANALYTICS -> Icons.Filled.Assessment
+                                        section == ControlCenterSection.YTEAM_HELPER_CONTROL || section == ControlCenterSection.AI_MONITORING -> Icons.Filled.Psychology
+                                        section == ControlCenterSection.REMINDER_CENTER -> Icons.Filled.Notifications
+                                        section == ControlCenterSection.ADMIN_MANAGEMENT -> Icons.Filled.AdminPanelSettings
+                                        section == ControlCenterSection.PLATFORM_SETTINGS -> Icons.Filled.Settings
+                                        else -> Icons.Filled.Dashboard
+                                    },
+                                    contentDescription = section.title,
+                                    tint = if (!allowed) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary
+                                )
+                            },
+                            badge = {
+                                if (badgeCount > 0 && allowed) {
+                                    Badge(containerColor = if (section == ControlCenterSection.IMPORTANT_ALERTS || section == ControlCenterSection.SECURITY_CENTER) StatusError else OrangeAccent) {
+                                        Text(if (badgeCount > 99) "99+" else "$badgeCount", color = Color.White)
+                                    }
+                                }
+                            },
+                            colors = NavigationDrawerItemDefaults.colors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                            ),
+                            modifier = Modifier.testTag("drawer_section_${section.name.lowercase()}")
+                        )
+                    }
+                }
+            }
+        }
+    ) {
+        Scaffold(
+            topBar = {
+                Surface(color = Color.Transparent, shadowElevation = 4.dp) {
+                    Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(Brush.horizontalGradient(listOf(VipObsidian, VipObsidianMid, BluePrimary)))
                         .statusBarsPadding()
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        IconButton(
+                            onClick = {
+                                if (activeControlOverlay != null) {
+                                    activeControlOverlay = null
+                                } else {
+                                    drawerScope.launch { drawerState.open() }
+                                }
+                            },
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("admin_control_drawer_button")
+                        ) {
+                            Icon(
+                                imageVector = if (activeControlOverlay != null) Icons.AutoMirrored.Filled.ArrowBack else Icons.Filled.Menu,
+                                contentDescription = if (activeControlOverlay != null) "Back to Admin Home" else "Open Control Center",
+                                tint = Color.White
+                            )
+                        }
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = Color.White,
                             border = BorderStroke(1.2.dp, VipGoldBright.copy(alpha = 0.8f)),
-                            modifier = Modifier.size(40.dp)
+                            modifier = Modifier.size(36.dp)
                         ) {
                             Image(
                                 painter = painterResource(id = R.drawable.yteem_brand_logo),
@@ -248,17 +464,19 @@ fun AdminPanelScreen(
                                 modifier = Modifier.fillMaxSize().padding(3.dp)
                             )
                         }
-                        Spacer(Modifier.width(10.dp))
+                        Spacer(Modifier.width(8.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
-                                    "yteem VIP Admin",
-                                    style = MaterialTheme.typography.titleLarge,
+                                    activeControlOverlay?.title ?: "yteem Admin",
+                                    style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = Color.White
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Surface(
                                     shape = RoundedCornerShape(99.dp),
@@ -266,19 +484,48 @@ fun AdminPanelScreen(
                                     border = BorderStroke(1.dp, VipGoldBright.copy(alpha = 0.65f))
                                 ) {
                                     Text(
-                                        "PRO",
+                                        adminActor.adminRoleEnum.value.replace("_ADMIN", ""),
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = VipGoldBright,
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                                     )
                                 }
                             }
                             Text(
-                                "${adminActor.fullName} · ${adminActor.memberCode}",
+                                activeControlOverlay?.subtitle ?: "${adminActor.fullName} · ${adminActor.memberCode}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.78f)
+                                color = Color.White.copy(alpha = 0.78f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
+                        }
+                        if (AdminRbacPolicy.hasPermission(adminActor, AdminPermission.USE_BOSS_AI_COMMANDS)) {
+                            IconButton(
+                                onClick = { navigateControlSection(ControlCenterSection.BOSS_AI_ASSISTANT) },
+                                modifier = Modifier.minimumInteractiveComponentSize().testTag("admin_boss_ai_button")
+                            ) {
+                                Icon(Icons.Filled.AutoAwesome, contentDescription = "Boss AI Voice Assistant", tint = VipGoldBright)
+                            }
+                        }
+                        IconButton(
+                            onClick = onOpenBossCenter,
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("admin_boss_center_button")
+                        ) {
+                            BadgedBox(
+                                badge = {
+                                    if (pendingBossRequestsCount > 0) {
+                                        Badge(containerColor = VipMagenta) {
+                                            Text(
+                                                if (pendingBossRequestsCount > 99) "99+" else "$pendingBossRequestsCount",
+                                                color = Color.White
+                                            )
+                                        }
+                                    }
+                                }
+                            ) {
+                                Icon(Icons.Filled.AdminPanelSettings, contentDescription = "Boss Communication Center", tint = VipGoldBright)
+                            }
                         }
                         IconButton(
                             onClick = onOpenInbox,
@@ -325,8 +572,22 @@ fun AdminPanelScreen(
                         else -> 0
                     }
                     NavigationBarItem(
-                        selected = activeTab == tab,
-                        onClick = { activeTab = tab },
+                        selected = activeControlOverlay == null && activeTab == tab,
+                        onClick = {
+                            val reqPerm = when (tab) {
+                                AdminTab.OVERVIEW -> AdminPermission.VIEW_DASHBOARD
+                                AdminTab.WORK -> AdminPermission.VIEW_TASKS
+                                AdminTab.NOTIFY -> AdminPermission.MANAGE_NOTIFICATIONS
+                                AdminTab.PAYMENTS -> AdminPermission.VIEW_FINANCE
+                                AdminTab.USERS -> AdminPermission.VIEW_USERS
+                            }
+                            if (!AdminRbacPolicy.hasPermission(adminActor, reqPerm)) {
+                                onShowToast("Access restricted for ${adminActor.adminRoleEnum.displayName}.")
+                            } else {
+                                activeControlOverlay = null
+                                activeTab = tab
+                            }
+                        },
                         icon = {
                             BadgedBox(
                                 badge = {
@@ -343,7 +604,7 @@ fun AdminPanelScreen(
                         label = {
                             Text(
                                 tab.label,
-                                fontWeight = if (activeTab == tab) FontWeight.Bold else FontWeight.Medium,
+                                fontWeight = if (activeControlOverlay == null && activeTab == tab) FontWeight.Bold else FontWeight.Medium,
                                 maxLines = 1
                             )
                         },
@@ -365,106 +626,195 @@ fun AdminPanelScreen(
             contentAlignment = Alignment.TopCenter
         ) {
             Box(modifier = Modifier.widthIn(max = 860.dp).fillMaxSize()) {
-                AnimatedContent(
-                    targetState = activeTab,
-                    transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
-                    label = "admin_main_tabs"
-                ) { tab ->
-                    when (tab) {
-                        AdminTab.OVERVIEW -> AdminOverviewTab(
-                            members = members,
-                            campaignsCount = campaigns.count { it.enabled },
-                            pendingSubmissionsCount = pendingSubmissionsCount,
-                            tasks = tasks,
-                            targets = targets,
-                            wallets = wallets,
-                            withdrawals = withdrawals,
-                            reports = reports,
-                            supportTickets = supportTickets,
-                            onJumpToNotify = { activeTab = AdminTab.NOTIFY },
-                            onJumpToPendingMembers = {
-                                memberFilterSeed = "PENDING"
-                                usersSubSeed = "MEMBERS"
-                                activeTab = AdminTab.USERS
-                            },
-                            onJumpToReviewTasks = {
-                                workModeSeed = "SUBMISSIONS"
-                                activeTab = AdminTab.WORK
-                            },
-                            onJumpToPayouts = {
-                                paymentModeSeed = "WITHDRAWALS"
-                                activeTab = AdminTab.PAYMENTS
-                            },
-                            onJumpToDesk = {
-                                usersSubSeed = "SUPPORT"
-                                activeTab = AdminTab.USERS
-                            },
-                            onInspectMember = { inspectingMember = it }
-                        )
-
-                        AdminTab.WORK -> AdminWorkControlTab(
-                            adminActor = adminActor,
-                            members = members,
-                            campaigns = campaigns,
+                val overlay = activeControlOverlay
+                if (overlay != null) {
+                    when (overlay) {
+                        ControlCenterSection.BOSS_AI_ASSISTANT -> BossAiCommandCenterScreen(
+                            adminUser = adminActor,
+                            settings = settings,
+                            users = members,
                             submissions = submissions,
-                            tasks = tasks,
-                            creators = creators,
-                            targets = targets,
-                            workViewModel = workViewModel,
-                            initialSubMode = workModeSeed,
-                            initialTaskFilter = workTaskFilterSeed,
-                            onInspectMember = { inspectingMember = it },
-                            onQuickAssignForMember = { m -> showAssignDialogFor = true to m },
-                            onShowToast = onShowToast
-                        )
-
-                        AdminTab.NOTIFY -> AdminBroadcastTab(
-                            broadcasts = broadcasts,
-                            isSending = isSendingBroadcast,
-                            memberCount = members.size,
-                            onSendBroadcast = { title, body, priority, onDone ->
-                                adminViewModel.sendBroadcast(title, body, priority, onDone)
-                            },
-                            onDeleteBroadcast = { b -> adminViewModel.deleteBroadcast(b.id) }
-                        )
-
-                        AdminTab.PAYMENTS -> AdminPaymentsCenterTab(
-                            adminActor = adminActor,
-                            members = members,
-                            wallets = wallets,
                             transactions = transactions,
                             withdrawals = withdrawals,
-                            walletViewModel = walletViewModel,
-                            initialSubMode = paymentModeSeed,
-                            onInspectMember = { inspectingMember = it },
-                            onShowToast = onShowToast
+                            bossRequests = bossRequests,
+                            conversations = conversations,
+                            bossControlViewModel = bossControlViewModel
                         )
 
-                        AdminTab.USERS -> AdminUsersAndSettingsHub(
-                            adminActor = adminActor,
-                            currentAdminIdentifier = currentAdminIdentifier,
+                        ControlCenterSection.REPORT_CENTER,
+                        ControlCenterSection.BUSINESS_ANALYTICS -> AdminReportsAndAnalyticsScreen(
                             settings = settings,
-                            members = members,
-                            wallets = wallets,
-                            tasks = tasks,
-                            posts = posts,
-                            reports = reports,
-                            supportTickets = supportTickets,
-                            auditLogs = auditLogs,
-                            initialSubMode = usersSubSeed,
-                            memberFilterSeed = memberFilterSeed,
-                            adminViewModel = adminViewModel,
-                            feedViewModel = feedViewModel,
-                            onInspectMember = { inspectingMember = it },
-                            onQuickPay = { m, w -> quickPayTarget = m to w },
-                            onQuickAssign = { m -> showAssignDialogFor = true to m },
-                            onMessageMember = onMessageMember,
-                            onUpdateAdminCredentials = onUpdateAdminCredentials
+                            users = members,
+                            submissions = submissions,
+                            transactions = transactions,
+                            withdrawals = withdrawals,
+                            bossRequests = bossRequests,
+                            conversations = conversations,
+                            bossControlViewModel = bossControlViewModel,
+                            initialAnalyticsFocus = overlay == ControlCenterSection.BUSINESS_ANALYTICS
                         )
+
+                        ControlCenterSection.IMPORTANT_ALERTS,
+                        ControlCenterSection.SECURITY_CENTER -> AdminAlertsAndSecurityScreen(
+                            settings = settings,
+                            users = members,
+                            submissions = submissions,
+                            withdrawals = withdrawals,
+                            transactions = transactions,
+                            auditLogs = auditLogs,
+                            bossControlViewModel = bossControlViewModel,
+                            onOpenChatWithUser = onMessageMember,
+                            initialTab = if (overlay == ControlCenterSection.SECURITY_CENTER) {
+                                AlertsSecurityTab.SUSPICIOUS
+                            } else {
+                                AlertsSecurityTab.IMPORTANT_ALERTS
+                            }
+                        )
+
+                        ControlCenterSection.YTEAM_HELPER_CONTROL,
+                        ControlCenterSection.AI_MONITORING -> AdminKnowledgeAndAiControlScreen(
+                            settings = settings,
+                            conversations = conversations,
+                            bossControlViewModel = bossControlViewModel,
+                            onToggleUserAi = { uid, enabled -> communityViewModel.adminToggleUserAi(uid, enabled) },
+                            initialTab = if (overlay == ControlCenterSection.AI_MONITORING) {
+                                AiControlTab.AI_MONITORING
+                            } else {
+                                AiControlTab.KNOWLEDGE_BASE
+                            }
+                        )
+
+                        ControlCenterSection.REMINDER_CENTER,
+                        ControlCenterSection.REFERRAL_MANAGEMENT,
+                        ControlCenterSection.ADMIN_MANAGEMENT -> AdminRemindersAndFollowupsScreen(
+                            adminUser = adminActor,
+                            settings = settings,
+                            users = members,
+                            submissions = submissions,
+                            withdrawals = withdrawals,
+                            bossRequests = bossRequests,
+                            bossControlViewModel = bossControlViewModel,
+                            initialTab = when (overlay) {
+                                ControlCenterSection.REFERRAL_MANAGEMENT -> OperationsTab.REFERRALS
+                                ControlCenterSection.ADMIN_MANAGEMENT -> OperationsTab.ADMIN_ROLES
+                                else -> OperationsTab.REMINDERS
+                            }
+                        )
+
+                        else -> {
+                            activeControlOverlay = null
+                        }
+                    }
+                } else {
+                    AnimatedContent(
+                        targetState = activeTab,
+                        transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                        label = "admin_main_tabs"
+                    ) { tab ->
+                        when (tab) {
+                            AdminTab.OVERVIEW -> AdminOverviewTab(
+                                members = members,
+                                campaignsCount = campaigns.count { it.enabled },
+                                pendingSubmissionsCount = pendingSubmissionsCount,
+                                pendingBossRequestsCount = pendingBossRequestsCount,
+                                unreviewedAlertsCount = unreviewedAlertsCount,
+                                overdueRemindersCount = overdueRemindersCount,
+                                openSuspiciousCount = openSuspiciousCount,
+                                tasks = tasks,
+                                targets = targets,
+                                wallets = wallets,
+                                withdrawals = withdrawals,
+                                reports = reports,
+                                supportTickets = supportTickets,
+                                onOpenControlCenterMenu = { drawerScope.launch { drawerState.open() } },
+                                onOpenControlSection = { navigateControlSection(it) },
+                                onJumpToBossCenter = onOpenBossCenter,
+                                onJumpToNotify = { activeTab = AdminTab.NOTIFY },
+                                onJumpToPendingMembers = {
+                                    memberFilterSeed = "PENDING"
+                                    usersSubSeed = "MEMBERS"
+                                    activeTab = AdminTab.USERS
+                                },
+                                onJumpToReviewTasks = {
+                                    workModeSeed = "SUBMISSIONS"
+                                    activeTab = AdminTab.WORK
+                                },
+                                onJumpToPayouts = {
+                                    paymentModeSeed = "WITHDRAWALS"
+                                    activeTab = AdminTab.PAYMENTS
+                                },
+                                onJumpToDesk = {
+                                    usersSubSeed = "SUPPORT"
+                                    activeTab = AdminTab.USERS
+                                },
+                                onInspectMember = { inspectingMember = it }
+                            )
+
+                            AdminTab.WORK -> AdminWorkControlTab(
+                                adminActor = adminActor,
+                                members = members,
+                                campaigns = campaigns,
+                                submissions = submissions,
+                                tasks = tasks,
+                                creators = creators,
+                                targets = targets,
+                                workViewModel = workViewModel,
+                                initialSubMode = workModeSeed,
+                                initialTaskFilter = workTaskFilterSeed,
+                                onInspectMember = { inspectingMember = it },
+                                onQuickAssignForMember = { m -> showAssignDialogFor = true to m },
+                                onShowToast = onShowToast
+                            )
+
+                            AdminTab.NOTIFY -> AdminBroadcastTab(
+                                broadcasts = broadcasts,
+                                isSending = isSendingBroadcast,
+                                memberCount = members.size,
+                                onSendBroadcast = { title, body, priority, onDone ->
+                                    adminViewModel.sendBroadcast(title, body, priority, onDone)
+                                },
+                                onDeleteBroadcast = { b -> adminViewModel.deleteBroadcast(b.id) }
+                            )
+
+                            AdminTab.PAYMENTS -> AdminPaymentsCenterTab(
+                                adminActor = adminActor,
+                                members = members,
+                                wallets = wallets,
+                                transactions = transactions,
+                                withdrawals = withdrawals,
+                                walletViewModel = walletViewModel,
+                                initialSubMode = paymentModeSeed,
+                                onInspectMember = { inspectingMember = it },
+                                onShowToast = onShowToast
+                            )
+
+                            AdminTab.USERS -> AdminUsersAndSettingsHub(
+                                adminActor = adminActor,
+                                currentAdminIdentifier = currentAdminIdentifier,
+                                settings = settings,
+                                members = members,
+                                wallets = wallets,
+                                tasks = tasks,
+                                posts = posts,
+                                reports = reports,
+                                supportTickets = supportTickets,
+                                auditLogs = auditLogs,
+                                initialSubMode = usersSubSeed,
+                                memberFilterSeed = memberFilterSeed,
+                                adminViewModel = adminViewModel,
+                                feedViewModel = feedViewModel,
+                                onInspectMember = { inspectingMember = it },
+                                onQuickPay = { m, w -> quickPayTarget = m to w },
+                                onQuickAssign = { m -> showAssignDialogFor = true to m },
+                                onMessageMember = onMessageMember,
+                                onUpdateAdminCredentials = onUpdateAdminCredentials
+                            )
+                        }
                     }
                 }
             }
         }
+    }
     }
 
     inspectingMember?.let { member ->
@@ -480,6 +830,9 @@ fun AdminPanelScreen(
             memberTransactions = transactions.filter { it.memberUid == member.uid },
             memberWithdrawals = withdrawals.filter { it.memberUid == member.uid },
             memberTickets = supportTickets.filter { it.memberUid == member.uid },
+            memberSubmissions = submissions.filter { it.creatorUid == member.uid },
+            memberConversation = conversations.firstOrNull { it.memberUid == member.uid },
+            memberBossRequests = bossRequests.filter { it.memberUid == member.uid },
             adminViewModel = adminViewModel,
             workViewModel = workViewModel,
             onMessageMember = onMessageMember,
@@ -487,6 +840,7 @@ fun AdminPanelScreen(
             onQuickPayWallet = { targetMem, w -> quickPayTarget = targetMem to w },
             onReviewTask = { t -> reviewTaskTarget = t },
             onProcessWithdrawal = { wd -> processWdTarget = wd },
+            onToggleMemberAi = { enabled -> communityViewModel.adminToggleUserAi(member.uid, enabled) },
             onDismiss = { inspectingMember = null }
         )
     }
@@ -543,12 +897,19 @@ private fun AdminOverviewTab(
     members: List<UserProfile>,
     campaignsCount: Int,
     pendingSubmissionsCount: Int,
+    pendingBossRequestsCount: Int,
+    unreviewedAlertsCount: Int,
+    overdueRemindersCount: Int,
+    openSuspiciousCount: Int,
     tasks: List<WorkTask>,
     targets: List<WorkTarget>,
     wallets: List<Wallet>,
     withdrawals: List<WithdrawalRequest>,
     reports: List<PostReport>,
     supportTickets: List<SupportTicket>,
+    onOpenControlCenterMenu: () -> Unit,
+    onOpenControlSection: (ControlCenterSection) -> Unit,
+    onJumpToBossCenter: () -> Unit,
     onJumpToNotify: () -> Unit,
     onJumpToPendingMembers: () -> Unit,
     onJumpToReviewTasks: () -> Unit,
@@ -568,6 +929,99 @@ private fun AdminOverviewTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        item(key = "boss_control_center_hub_card") {
+            SectionCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "AI & Boss Control Center",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            "12 AI Features · 15 Control Modules · Live Data",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onOpenControlCenterMenu,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Icon(Icons.Filled.Menu, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("All 15", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = { onOpenControlSection(ControlCenterSection.BOSS_AI_ASSISTANT) },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("overview_boss_ai_btn")
+                    ) {
+                        Icon(Icons.Filled.Mic, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Boss Voice AI")
+                    }
+                    OutlinedButton(
+                        onClick = { onOpenControlSection(ControlCenterSection.REPORT_CENTER) },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("overview_daily_report_btn")
+                    ) {
+                        Icon(Icons.Filled.Assessment, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Daily Report")
+                    }
+                    OutlinedButton(
+                        onClick = { onOpenControlSection(ControlCenterSection.IMPORTANT_ALERTS) },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("overview_alerts_btn")
+                    ) {
+                        Text("Alerts ($unreviewedAlertsCount)")
+                    }
+                    OutlinedButton(
+                        onClick = { onOpenControlSection(ControlCenterSection.REMINDER_CENTER) },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("overview_reminders_btn")
+                    ) {
+                        Text("Reminders ($overdueRemindersCount)")
+                    }
+                    OutlinedButton(
+                        onClick = { onOpenControlSection(ControlCenterSection.SECURITY_CENTER) },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("overview_security_btn")
+                    ) {
+                        Text("Risk ($openSuspiciousCount)")
+                    }
+                    OutlinedButton(
+                        onClick = { onOpenControlSection(ControlCenterSection.YTEAM_HELPER_CONTROL) },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("overview_knowledge_btn")
+                    ) {
+                        Text("AI & Knowledge")
+                    }
+                }
+            }
+        }
+
+        item(key = "boss_comm_center_cta") {
+            ActionQueueRow(
+                title = "BOSS COMMUNICATION CENTER" + if (pendingBossRequestsCount > 0) " ($pendingBossRequestsCount Open)" else "",
+                subtitle = "Manage meetings, voice calls, complaints, suggestions, proposals & AI handoffs",
+                icon = Icons.Filled.AdminPanelSettings,
+                accent = BluePrimary,
+                onClick = onJumpToBossCenter
+            )
+        }
+
         item(key = "vip_broadcast_cta") {
             Surface(
                 shape = RoundedCornerShape(22.dp),

@@ -78,6 +78,7 @@ import com.example.ui.components.GlobalSearchSheet
 import com.example.ui.components.YutustoreTopBar
 import com.example.ui.screens.AdminPanelScreen
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.BossCommunicationCenterScreen
 import com.example.ui.screens.CommunityScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.NotificationsSheet
@@ -89,6 +90,7 @@ import com.example.ui.screens.YteemSplashScreen
 import com.example.ui.theme.YutustoreConnectTheme
 import com.example.ui.viewmodel.AdminViewModel
 import com.example.ui.viewmodel.AppContainer
+import com.example.ui.viewmodel.BossControlViewModel
 import com.example.ui.viewmodel.CommunityViewModel
 import com.example.ui.viewmodel.HomeFeedViewModel
 import com.example.ui.viewmodel.SessionViewModel
@@ -106,6 +108,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import com.example.ai.configureAppCheck
 import com.example.notifications.BroadcastNotificationManager
 import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.VipCyan
@@ -132,6 +135,8 @@ private val MAIN_TABS = listOf(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Configure Firebase App Check before any UI, ViewModel, or Firebase operations
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
         BroadcastNotificationManager.ensureNotificationChannel(applicationContext)
         BroadcastNotificationManager.schedulePeriodicBackgroundSync(applicationContext)
@@ -246,7 +251,17 @@ private fun AuthenticatedAppShell(
     val communityViewModel: CommunityViewModel = viewModel(
         key = "community_${uid}_${session.portalMode}",
         factory = viewModelFactory {
-            initializer { CommunityViewModel(container.communityRepo, container.userRepo, uid) }
+            initializer {
+                CommunityViewModel(
+                    communityRepo = container.communityRepo,
+                    bossCommRepo = container.bossCommRepo,
+                    bossControlRepo = container.bossControlRepo,
+                    yteemHelperAi = container.yteemHelperAi,
+                    bossAiAssistant = container.bossAiAssistant,
+                    userRepo = container.userRepo,
+                    currentUserId = uid
+                )
+            }
         }
     )
     val workViewModel: WorkViewModel = viewModel(
@@ -265,6 +280,18 @@ private fun AuthenticatedAppShell(
         key = "admin_${uid}_${session.portalMode}",
         factory = viewModelFactory {
             initializer { AdminViewModel(container.userRepo, container.feedRepo) }
+        }
+    )
+    val bossControlViewModel: BossControlViewModel = viewModel(
+        key = "boss_control_${uid}_${session.portalMode}",
+        factory = viewModelFactory {
+            initializer {
+                BossControlViewModel(
+                    controlRepo = container.bossControlRepo,
+                    userRepo = container.userRepo,
+                    bossAi = container.bossAiAssistant
+                )
+            }
         }
     )
 
@@ -308,6 +335,7 @@ private fun AuthenticatedAppShell(
                     workViewModel.configureRole(isAdminSession)
                     walletViewModel.configureRole(isAdminSession)
                     adminViewModel.configureRole(isAdminSession)
+                    bossControlViewModel.configureAdmin(isAdminSession)
                 }
 
                 when {
@@ -350,6 +378,7 @@ private fun AuthenticatedAppShell(
                             workViewModel = workViewModel,
                             walletViewModel = walletViewModel,
                             adminViewModel = adminViewModel,
+                            bossControlViewModel = bossControlViewModel,
                             onSignOut = onSignOut
                         )
                     }
@@ -376,22 +405,25 @@ private fun ActiveWorkspaceShell(
     workViewModel: WorkViewModel,
     walletViewModel: WalletViewModel,
     adminViewModel: AdminViewModel,
+    bossControlViewModel: BossControlViewModel,
     onSignOut: () -> Unit
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(sessionViewModel, feedViewModel, communityViewModel, workViewModel, walletViewModel, adminViewModel) {
+    LaunchedEffect(sessionViewModel, feedViewModel, communityViewModel, workViewModel, walletViewModel, adminViewModel, bossControlViewModel) {
         launch { sessionViewModel.snackbarEvents.collectLatest { snackbarHostState.showSnackbar(it) } }
         launch { feedViewModel.events.collectLatest { snackbarHostState.showSnackbar(it) } }
         launch { communityViewModel.events.collectLatest { snackbarHostState.showSnackbar(it) } }
         launch { workViewModel.events.collectLatest { snackbarHostState.showSnackbar(it) } }
         launch { walletViewModel.events.collectLatest { snackbarHostState.showSnackbar(it) } }
         launch { adminViewModel.events.collectLatest { snackbarHostState.showSnackbar(it) } }
+        launch { bossControlViewModel.events.collectLatest { snackbarHostState.showSnackbar(it) } }
     }
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var showAdminInbox by rememberSaveable { mutableStateOf(false) }
+    var showBossCenter by rememberSaveable { mutableStateOf(false) }
     var showCreatePostSheet by remember { mutableStateOf(false) }
     var showNotificationsSheet by remember { mutableStateOf(false) }
     var showSearchSheet by remember { mutableStateOf(false) }
@@ -401,8 +433,21 @@ private fun ActiveWorkspaceShell(
     val allMembersState by adminViewModel.allMembers.collectAsStateWithLifecycle()
     val allMembers = (allMembersState as? UiState.Success)?.data ?: emptyList()
 
+    val myWalletState by walletViewModel.myWallet.collectAsStateWithLifecycle()
+    val myWallet = (myWalletState as? UiState.Success)?.data
+    val allWalletsState by walletViewModel.allWallets.collectAsStateWithLifecycle()
+    val allWallets = (allWalletsState as? UiState.Success)?.data ?: emptyList()
+    val mySubmissionsState by workViewModel.submissions.collectAsStateWithLifecycle()
+    val mySubmissions = (mySubmissionsState as? UiState.Success)?.data ?: emptyList()
+    val myWithdrawalsState by walletViewModel.withdrawals.collectAsStateWithLifecycle()
+    val myWithdrawals = (myWithdrawalsState as? UiState.Success)?.data ?: emptyList()
+
     val myConvState by communityViewModel.myConversation.collectAsStateWithLifecycle()
     val allConvsState by communityViewModel.allConversations.collectAsStateWithLifecycle()
+    val allBossRequestsState by communityViewModel.allBossRequests.collectAsStateWithLifecycle()
+    val pendingBossRequestsCount = ((allBossRequestsState as? UiState.Success)?.data ?: emptyList())
+        .count { !it.statusEnum.isTerminal }
+
     val unreadMessagesCount = if (isAdminSession) {
         ((allConvsState as? UiState.Success)?.data ?: emptyList()).sumOf { it.unreadByAdmin }.toInt()
     } else {
@@ -454,10 +499,33 @@ private fun ActiveWorkspaceShell(
                             allMembers = allMembers,
                             communityViewModel = communityViewModel,
                             isExpandedWidth = isExpandedWidth,
+                            settings = settings,
+                            submissions = mySubmissions,
+                            withdrawals = myWithdrawals,
+                            allWallets = allWallets,
                             initialTargetMemberUid = chatTargetMemberUid,
                             onConsumeInitialTarget = { chatTargetMemberUid = null }
                         )
                     }
+                }
+            }
+        } else if (showBossCenter) {
+            BackHandler { showBossCenter = false }
+            Scaffold(
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                contentWindowInsets = WindowInsets(0, 0, 0, 0)
+            ) { innerPadding ->
+                Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                    BossCommunicationCenterScreen(
+                        settings = settings,
+                        communityViewModel = communityViewModel,
+                        onOpenMemberChat = { targetUid ->
+                            chatTargetMemberUid = targetUid
+                            showBossCenter = false
+                            showAdminInbox = true
+                        },
+                        onBack = { showBossCenter = false }
+                    )
                 }
             }
         } else {
@@ -473,13 +541,17 @@ private fun ActiveWorkspaceShell(
                         adminActor = profile,
                         currentAdminIdentifier = currentAdminIdentifier,
                         unreadInboxCount = unreadMessagesCount,
+                        pendingBossRequestsCount = pendingBossRequestsCount,
                         settings = settings,
                         supportTickets = supportTickets,
                         adminViewModel = adminViewModel,
                         feedViewModel = feedViewModel,
                         workViewModel = workViewModel,
                         walletViewModel = walletViewModel,
+                        communityViewModel = communityViewModel,
+                        bossControlViewModel = bossControlViewModel,
                         onOpenInbox = { showAdminInbox = true },
+                        onOpenBossCenter = { showBossCenter = true },
                         onMessageMember = { targetUid ->
                             chatTargetMemberUid = targetUid
                             showAdminInbox = true
@@ -651,6 +723,10 @@ private fun ActiveWorkspaceShell(
                                 allMembers = allMembers,
                                 communityViewModel = communityViewModel,
                                 isExpandedWidth = isExpandedWidth,
+                                settings = settings,
+                                wallet = myWallet,
+                                submissions = mySubmissions,
+                                withdrawals = myWithdrawals,
                                 initialTargetMemberUid = chatTargetMemberUid,
                                 onConsumeInitialTarget = { chatTargetMemberUid = null }
                             )

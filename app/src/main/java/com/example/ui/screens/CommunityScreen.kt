@@ -4,8 +4,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,22 +26,26 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.DoneAll
-import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Screenshot
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
@@ -52,6 +59,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -64,33 +72,50 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.ai.YteemHelperContext
+import com.example.data.model.AiMode
+import com.example.data.model.AppSettings
 import com.example.data.model.AttachmentType
+import com.example.data.model.BossRequest
+import com.example.data.model.BossRequestType
 import com.example.data.model.Conversation
 import com.example.data.model.DirectMessage
 import com.example.data.model.MemberRole
+import com.example.data.model.SmartReplySuggestion
+import com.example.data.model.TaskSubmission
+import com.example.data.model.UserLanguageOption
 import com.example.data.model.UserProfile
+import com.example.data.model.Wallet
+import com.example.data.model.WithdrawalRequest
 import com.example.data.repository.ImageCompressionHelper
+import com.example.ui.components.BadgeTone
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.EncodedOrRemoteImage
 import com.example.ui.components.FullScreenImageDialog
 import com.example.ui.components.MemberAvatar
 import com.example.ui.components.MemberCodeBadge
+import com.example.ui.components.StatusPill
 import com.example.ui.components.formatRelativeTime
 import com.example.ui.components.formatTimestamp
+import com.example.ui.theme.BluePrimary
+import com.example.ui.theme.StatusError
+import com.example.ui.theme.StatusSuccess
+import com.example.ui.theme.StatusWarning
 import com.example.ui.theme.VipGold
+import com.example.ui.theme.VipViolet
 import com.example.ui.viewmodel.CommunityViewModel
 import com.example.ui.viewmodel.UiState
 import kotlinx.coroutines.launch
@@ -102,6 +127,11 @@ fun CommunityScreen(
     allMembers: List<UserProfile>,
     communityViewModel: CommunityViewModel,
     isExpandedWidth: Boolean,
+    settings: AppSettings = AppSettings(),
+    wallet: Wallet? = null,
+    submissions: List<TaskSubmission> = emptyList(),
+    withdrawals: List<WithdrawalRequest> = emptyList(),
+    allWallets: List<Wallet> = emptyList(),
     initialTargetMemberUid: String? = null,
     onConsumeInitialTarget: () -> Unit = {}
 ) {
@@ -110,9 +140,20 @@ fun CommunityScreen(
     val allConvsState by communityViewModel.allConversations.collectAsStateWithLifecycle()
     val messagesState by communityViewModel.activeMessages.collectAsStateWithLifecycle()
     val selectedUid by communityViewModel.selectedMemberUid.collectAsStateWithLifecycle()
+    val myRequestsState by communityViewModel.myBossRequests.collectAsStateWithLifecycle()
+    val allBossRequestsState by communityViewModel.allBossRequests.collectAsStateWithLifecycle()
+    val isAiThinking by communityViewModel.isAiThinking.collectAsStateWithLifecycle()
+    val aiErrorMessage by communityViewModel.aiErrorMessage.collectAsStateWithLifecycle()
+    val availableSlots by communityViewModel.availableSlots.collectAsStateWithLifecycle()
+    val isLoadingSlots by communityViewModel.isLoadingSlots.collectAsStateWithLifecycle()
+    val isBossRequestBusy by communityViewModel.isBossRequestBusy.collectAsStateWithLifecycle()
+    val smartReplies by communityViewModel.smartReplies.collectAsStateWithLifecycle()
+    val isGeneratingSmartReplies by communityViewModel.isGeneratingSmartReplies.collectAsStateWithLifecycle()
 
     var adminOpenedThread by remember { mutableStateOf(false) }
     var showBroadcastDialog by remember { mutableStateOf(false) }
+    var activeBossActionDialog by remember { mutableStateOf<BossRequestType?>(null) }
+    var showMyRequestsDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(initialTargetMemberUid, isAdmin) {
         if (isAdmin && !initialTargetMemberUid.isNullOrBlank()) {
@@ -128,9 +169,11 @@ fun CommunityScreen(
 
     val allConvs = (allConvsState as? UiState.Success)?.data ?: emptyList()
     val myConv = (myConvState as? UiState.Success)?.data
+    val myBossRequests = (myRequestsState as? UiState.Success)?.data ?: emptyList()
+    val allBossRequests = (allBossRequestsState as? UiState.Success)?.data ?: emptyList()
+    val pendingMyReqCount = myBossRequests.count { !it.statusEnum.isTerminal }
 
     if (!isAdmin) {
-        // Strict 1:1 Private Member <-> Admin Channel
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Box(modifier = Modifier.widthIn(max = 760.dp).fillMaxSize()) {
                 PrivateChatThreadPane(
@@ -142,23 +185,65 @@ fun CommunityScreen(
                     targetMemberPhoto = profile.photoUrl,
                     conversation = myConv,
                     messagesState = messagesState,
+                    isAiThinking = isAiThinking,
+                    aiErrorMessage = aiErrorMessage,
+                    pendingRequestsCount = pendingMyReqCount,
                     showBack = false,
                     onBack = {},
+                    onDismissAiError = { communityViewModel.dismissAiError() },
+                    onOpenBossAction = { activeBossActionDialog = it },
+                    onOpenMyRequests = { showMyRequestsDialog = true },
+                    smartReplies = emptyList(),
+                    isGeneratingSmartReplies = false,
+                    smartReplyEnabled = false,
+                    onGenerateSmartReplies = {},
+                    onClearSmartReplies = {},
+                    aiContextBuilder = { msgs ->
+                        YteemHelperContext(
+                            user = profile,
+                            wallet = wallet,
+                            submissions = submissions,
+                            withdrawals = withdrawals,
+                            bossRequests = myBossRequests,
+                            settings = settings,
+                            recentMessages = msgs,
+                            todayAvailableSlots = availableSlots,
+                            preferredLanguage = profile.preferredLanguage
+                        )
+                    },
                     communityViewModel = communityViewModel
                 )
             }
         }
     } else {
-        // Admin Inbox + 1:1 Thread (Side-by-side on Tablets, Master-Detail on Mobile)
         val activeMember = allMembers.firstOrNull { it.uid == selectedUid }
         val activeConv = allConvs.firstOrNull { it.memberUid == selectedUid }
         val targetName = activeConv?.memberName ?: activeMember?.fullName ?: "Select Member"
         val targetCode = activeConv?.memberCode ?: activeMember?.memberCode ?: "YT0000"
         val targetPhoto = activeConv?.memberPhotoUrl ?: activeMember?.photoUrl
+        val activeMemberWallet = allWallets.firstOrNull { it.memberUid == selectedUid }
+        val activeMemberSubs = submissions.filter { it.creatorUid == selectedUid }
+        val activeMemberWds = withdrawals.filter { it.memberUid == selectedUid }
+        val activeMemberReqs = allBossRequests.filter { it.memberUid == selectedUid }
+        val requestSmartReplies: (List<DirectMessage>) -> Unit = { msgs ->
+            val memberObj = activeMember ?: UserProfile(
+                uid = selectedUid,
+                memberCode = targetCode,
+                fullName = targetName
+            )
+            communityViewModel.generateSmartRepliesForThread(
+                member = memberObj,
+                wallet = activeMemberWallet,
+                submissions = activeMemberSubs,
+                withdrawals = activeMemberWds,
+                bossRequests = activeMemberReqs,
+                recentMessages = msgs
+            )
+        }
 
         if (isExpandedWidth) {
             Row(modifier = Modifier.fillMaxSize()) {
-                Box(modifier = Modifier.width(320.dp).fillMaxHeight()) {
+                Box(modifier = Modifier.width(340.dp).fillMaxHeight()) {
                     AdminConversationListPane(
                         conversations = allConvs,
                         allMembers = allMembers,
@@ -173,7 +258,7 @@ fun CommunityScreen(
                 VerticalRule()
                 Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                     if (selectedUid.isBlank()) {
-                        EmptyStateView("Select a Member", "Choose any member conversation to message privately.")
+                        EmptyStateView("Select a Member", "Choose any member conversation to manage AI or reply directly.")
                     } else {
                         PrivateChatThreadPane(
                             viewerProfile = profile,
@@ -184,8 +269,20 @@ fun CommunityScreen(
                             targetMemberPhoto = targetPhoto,
                             conversation = activeConv,
                             messagesState = messagesState,
+                            isAiThinking = false,
+                            aiErrorMessage = null,
+                            pendingRequestsCount = 0,
                             showBack = false,
                             onBack = {},
+                            onDismissAiError = {},
+                            onOpenBossAction = {},
+                            onOpenMyRequests = {},
+                            smartReplies = smartReplies,
+                            isGeneratingSmartReplies = isGeneratingSmartReplies,
+                            smartReplyEnabled = settings.smartReplyEnabled,
+                            onGenerateSmartReplies = requestSmartReplies,
+                            onClearSmartReplies = { communityViewModel.clearSmartReplies() },
+                            aiContextBuilder = null,
                             communityViewModel = communityViewModel
                         )
                     }
@@ -213,12 +310,68 @@ fun CommunityScreen(
                     targetMemberPhoto = targetPhoto,
                     conversation = activeConv,
                     messagesState = messagesState,
+                    isAiThinking = false,
+                    aiErrorMessage = null,
+                    pendingRequestsCount = 0,
                     showBack = true,
                     onBack = { adminOpenedThread = false },
+                    onDismissAiError = {},
+                    onOpenBossAction = {},
+                    onOpenMyRequests = {},
+                    smartReplies = smartReplies,
+                    isGeneratingSmartReplies = isGeneratingSmartReplies,
+                    smartReplyEnabled = settings.smartReplyEnabled,
+                    onGenerateSmartReplies = requestSmartReplies,
+                    onClearSmartReplies = { communityViewModel.clearSmartReplies() },
+                    aiContextBuilder = null,
                     communityViewModel = communityViewModel
                 )
             }
         }
+    }
+
+    activeBossActionDialog?.let { actionType ->
+        if (actionType == BossRequestType.MEETING) {
+            BookBossMeetingDialog(
+                settings = settings,
+                availableSlots = availableSlots,
+                isLoadingSlots = isLoadingSlots,
+                isBusy = isBossRequestBusy,
+                onLoadSlots = { dateIso -> communityViewModel.loadAvailableSlots(dateIso) },
+                onConfirmBook = { reason, startIso, refId ->
+                    communityViewModel.bookMeeting(reason, startIso, refId) {
+                        activeBossActionDialog = null
+                    }
+                },
+                onDismiss = { activeBossActionDialog = null }
+            )
+        } else {
+            SubmitBossRequestDialog(
+                type = actionType,
+                settings = settings,
+                ownerUid = profile.uid,
+                isBusy = isBossRequestBusy,
+                onSubmit = { type, category, description, refId, attachment ->
+                    communityViewModel.submitBossRequest(
+                        type = type,
+                        category = category,
+                        description = description,
+                        relatedRefId = refId,
+                        attachmentData = attachment
+                    ) {
+                        activeBossActionDialog = null
+                    }
+                },
+                onDismiss = { activeBossActionDialog = null }
+            )
+        }
+    }
+
+    if (showMyRequestsDialog) {
+        MyBossRequestsDialog(
+            requests = myBossRequests,
+            onDismiss = { showMyRequestsDialog = false }
+        )
     }
 
     if (showBroadcastDialog) {
@@ -270,10 +423,10 @@ private fun AdminConversationListPane(
     onOpenBroadcast: () -> Unit
 ) {
     var search by remember { mutableStateOf("") }
-    var unreadOnly by remember { mutableStateOf(false) }
+    var filterMode by remember { mutableStateOf("ALL") }
 
     val convByUid = remember(conversations) { conversations.associateBy { it.memberUid } }
-    val mergedRows = remember(allMembers, conversations, search, unreadOnly) {
+    val mergedRows = remember(allMembers, conversations, search, filterMode) {
         val q = search.trim().lowercase()
         val items = (allMembers.map { m ->
             val c = convByUid[m.uid]
@@ -283,12 +436,22 @@ private fun AdminConversationListPane(
         })
         items.filter { (info, conv) ->
             val matchesQ = q.isBlank() || info.second.lowercase().contains(q) || info.third.lowercase().contains(q)
-            val matchesUnread = !unreadOnly || ((conv?.unreadByAdmin ?: 0L) > 0L)
-            matchesQ && matchesUnread
+            val matchesFilter = when (filterMode) {
+                "UNREAD" -> (conv?.unreadByAdmin ?: 0L) > 0L
+                "HUMAN" -> conv?.requiresHumanSupport == true
+                "AI_OFF" -> conv != null && !conv.aiEnabled
+                else -> true
+            }
+            matchesQ && matchesFilter
         }.sortedByDescending { (_, conv) ->
-            (if (conv?.pinned == true) 1_000_000_000_000L else 0L) + (conv?.updatedAt?.seconds ?: 0L)
+            val handoffBoost = if (conv?.requiresHumanSupport == true) 2_000_000_000_000L else 0L
+            val pinnedBoost = if (conv?.pinned == true) 1_000_000_000_000L else 0L
+            handoffBoost + pinnedBoost + (conv?.updatedAt?.seconds ?: 0L)
         }
     }
+
+    val humanNeededCount = conversations.count { it.requiresHumanSupport }
+    val aiOffCount = conversations.count { !it.aiEnabled }
 
     Column(modifier = Modifier.fillMaxSize().padding(12.dp)) {
         Row(
@@ -296,7 +459,7 @@ private fun AdminConversationListPane(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Member Inboxes", style = MaterialTheme.typography.titleLarge)
+            Text("Member Inboxes", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             TextButton(onClick = onOpenBroadcast, modifier = Modifier.testTag("broadcast_message_button")) {
                 Icon(Icons.Filled.Campaign, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(4.dp))
@@ -313,12 +476,29 @@ private fun AdminConversationListPane(
             modifier = Modifier.fillMaxWidth().testTag("admin_inbox_search")
         )
         Spacer(Modifier.height(6.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = !unreadOnly, onClick = { unreadOnly = false }, label = { Text("All (${mergedRows.size})") })
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
             FilterChip(
-                selected = unreadOnly,
-                onClick = { unreadOnly = true },
+                selected = filterMode == "ALL",
+                onClick = { filterMode = "ALL" },
+                label = { Text("All (${mergedRows.size})") }
+            )
+            FilterChip(
+                selected = filterMode == "UNREAD",
+                onClick = { filterMode = "UNREAD" },
                 label = { Text("Unread (${conversations.count { it.unreadByAdmin > 0 }})") }
+            )
+            FilterChip(
+                selected = filterMode == "HUMAN",
+                onClick = { filterMode = "HUMAN" },
+                label = { Text("Human Needed ($humanNeededCount)") }
+            )
+            FilterChip(
+                selected = filterMode == "AI_OFF",
+                onClick = { filterMode = "AI_OFF" },
+                label = { Text("AI Off ($aiOffCount)") }
             )
         }
         Spacer(Modifier.height(8.dp))
@@ -332,34 +512,77 @@ private fun AdminConversationListPane(
                 items(mergedRows, key = { it.first.first }) { (info, conv) ->
                     val (uid, code, name) = info
                     val selected = uid == selectedUid
+                    val aiEnabled = conv?.aiEnabled ?: true
+                    val needsHuman = conv?.requiresHumanSupport == true
+
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onSelectMember(uid) },
+                            .clickable { onSelectMember(uid) }
+                            .testTag("admin_chat_row_$code"),
                         shape = MaterialTheme.shapes.medium,
                         color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
                         else MaterialTheme.colorScheme.surface,
+                        border = if (needsHuman) BorderStroke(1.dp, StatusWarning.copy(alpha = 0.6f)) else null,
                         tonalElevation = 1.dp
                     ) {
-                        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            MemberAvatar(name, conv?.memberPhotoUrl, size = 42.dp)
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    MemberCodeBadge(code)
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                MemberAvatar(name, conv?.memberPhotoUrl, size = 42.dp)
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            name,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        MemberCodeBadge(code)
+                                    }
+                                    Text(
+                                        text = conv?.lastMessage?.ifBlank { "Tap to start private message" }
+                                            ?: "Tap to start private message",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
-                                Text(
-                                    text = conv?.lastMessage?.ifBlank { "Tap to start private message" } ?: "Tap to start private message",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    if (conv?.updatedAt != null) {
+                                        Text(
+                                            text = formatRelativeTime(conv.updatedAt),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if ((conv?.unreadByAdmin ?: 0L) > 0L) {
+                                        Badge(containerColor = MaterialTheme.colorScheme.secondary) {
+                                            Text("${conv?.unreadByAdmin}", color = Color.White)
+                                        }
+                                    }
+                                }
                             }
-                            if ((conv?.unreadByAdmin ?: 0L) > 0L) {
-                                Badge(containerColor = MaterialTheme.colorScheme.secondary) {
-                                    Text("${conv?.unreadByAdmin}", color = Color.White)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                StatusPill(
+                                    label = if (aiEnabled) "AI Enabled" else "AI Disabled",
+                                    tone = if (aiEnabled) BadgeTone.SUCCESS else BadgeTone.NEUTRAL
+                                )
+                                if (needsHuman) {
+                                    StatusPill(
+                                        label = "Human Support Required",
+                                        tone = BadgeTone.WARNING
+                                    )
                                 }
                             }
                         }
@@ -380,11 +603,24 @@ private fun PrivateChatThreadPane(
     targetMemberPhoto: String?,
     conversation: Conversation?,
     messagesState: UiState<List<DirectMessage>>,
+    isAiThinking: Boolean,
+    aiErrorMessage: String?,
+    pendingRequestsCount: Int,
     showBack: Boolean,
     onBack: () -> Unit,
+    onDismissAiError: () -> Unit,
+    onOpenBossAction: (BossRequestType) -> Unit,
+    onOpenMyRequests: () -> Unit,
+    smartReplies: List<SmartReplySuggestion> = emptyList(),
+    isGeneratingSmartReplies: Boolean = false,
+    smartReplyEnabled: Boolean = true,
+    onGenerateSmartReplies: (List<DirectMessage>) -> Unit = {},
+    onClearSmartReplies: () -> Unit = {},
+    aiContextBuilder: ((List<DirectMessage>) -> YteemHelperContext)?,
     communityViewModel: CommunityViewModel
 ) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
@@ -395,6 +631,7 @@ private fun PrivateChatThreadPane(
     var replyTarget by remember { mutableStateOf<DirectMessage?>(null) }
     var previewImage by remember { mutableStateOf<String?>(null) }
     var showAttachMenu by remember { mutableStateOf(false) }
+    var showLanguageMenu by remember { mutableStateOf(false) }
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
@@ -421,8 +658,9 @@ private fun PrivateChatThreadPane(
     }
 
     val messages = (messagesState as? UiState.Success)?.data ?: emptyList()
+    val isAiActiveForThread = conversation?.isAiActive ?: true
 
-    LaunchedEffect(messages.size, targetMemberUid) {
+    LaunchedEffect(messages.size, targetMemberUid, isAiThinking) {
         if (messages.isNotEmpty()) {
             communityViewModel.markSeen(targetMemberUid, isAdminViewer, messages, conversation)
             listState.scrollToItem(messages.lastIndex)
@@ -430,14 +668,18 @@ private fun PrivateChatThreadPane(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
+        // Header
         Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
                 if (!isAdminViewer) {
-                    Box(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                            modifier = Modifier.align(Alignment.Center)
+                            horizontalArrangement = Arrangement.Center
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
@@ -461,6 +703,56 @@ private fun PrivateChatThreadPane(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                         }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            StatusPill(
+                                label = if (isAiActiveForThread) "Yteem Helper Active" else "Boss Support Active",
+                                tone = if (isAiActiveForThread) BadgeTone.INFO else BadgeTone.SUCCESS
+                            )
+                            Box {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                                    modifier = Modifier
+                                        .clickable { showLanguageMenu = true }
+                                        .testTag("member_language_selector")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Language,
+                                            contentDescription = "Select language",
+                                            modifier = Modifier.size(13.dp),
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text(
+                                            text = viewerProfile.preferredLanguageEnum.nativeLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                                DropdownMenu(
+                                    expanded = showLanguageMenu,
+                                    onDismissRequest = { showLanguageMenu = false }
+                                ) {
+                                    UserLanguageOption.entries.forEach { lang ->
+                                        DropdownMenuItem(
+                                            text = { Text("${lang.nativeLabel} (${lang.label})") },
+                                            onClick = {
+                                                showLanguageMenu = false
+                                                communityViewModel.setMyPreferredLanguage(lang.code)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 } else {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -479,18 +771,153 @@ private fun PrivateChatThreadPane(
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
                                     text = targetMemberName,
-                                    style = MaterialTheme.typography.titleMedium
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 MemberCodeBadge(targetMemberCode)
                             }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(12.dp), tint = MaterialTheme.colorScheme.primary)
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = "Direct Chat",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                            Text(
+                                text = when {
+                                    isAiActiveForThread -> "AI Automatic Mode"
+                                    conversation != null && AiMode.fromRaw(conversation.aiMode) == AiMode.HUMAN -> "Manual Takeover · AI Paused"
+                                    else -> "AI Disabled · Human Only"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isAiActiveForThread) StatusSuccess else StatusWarning
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "AI",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isAiActiveForThread) StatusSuccess else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Switch(
+                                checked = isAiActiveForThread,
+                                onCheckedChange = { enabled ->
+                                    communityViewModel.adminToggleUserAi(
+                                        memberUid = targetMemberUid,
+                                        enabled = enabled,
+                                        manualTakeover = !enabled
+                                    )
+                                },
+                                modifier = Modifier.testTag("admin_chat_ai_toggle")
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(6.dp))
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isAiActiveForThread) StatusSuccess.copy(alpha = 0.09f) else StatusWarning.copy(alpha = 0.11f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isAiActiveForThread) StatusSuccess.copy(alpha = 0.3f) else StatusWarning.copy(alpha = 0.35f)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = if (isAiActiveForThread) Icons.Filled.AutoAwesome else Icons.Filled.SupportAgent,
+                                    contentDescription = null,
+                                    tint = if (isAiActiveForThread) StatusSuccess else StatusWarning,
+                                    modifier = Modifier.size(16.dp)
                                 )
+                                Text(
+                                    text = if (isAiActiveForThread) {
+                                        "Yteem Helper replies automatically. Replying manually will take over."
+                                    } else {
+                                        "Manual Takeover active — AI will not reply until turned back ON."
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            TextButton(
+                                onClick = {
+                                    communityViewModel.adminToggleUserAi(
+                                        memberUid = targetMemberUid,
+                                        enabled = !isAiActiveForThread,
+                                        manualTakeover = isAiActiveForThread
+                                    )
+                                },
+                                modifier = Modifier.testTag("admin_takeover_action_button")
+                            ) {
+                                Text(
+                                    text = if (isAiActiveForThread) "Take Over" else "Return to AI",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+
+                    // Admin-Only AI Insights Strip (Feature 2 + Feature 3 — NEVER shown to regular users)
+                    val moodEnum = conversation?.moodSignalEnum
+                    val catEnum = conversation?.categoryEnum
+                    val aiSummary = conversation?.aiShortSummary
+                    if (moodEnum != null || (catEnum != null && catEnum.value != "NORMAL") || !aiSummary.isNullOrBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (catEnum != null && catEnum.value != "NORMAL") {
+                                        StatusPill(
+                                            label = catEnum.displayName,
+                                            tone = if (conversation.priorityLevel in setOf("HIGH", "URGENT")) BadgeTone.ERROR else BadgeTone.WARNING
+                                        )
+                                    }
+                                    if (moodEnum != null) {
+                                        StatusPill(
+                                            label = "Signal: ${moodEnum.adminLabel}",
+                                            tone = when (moodEnum.value) {
+                                                "frustrated", "repeated_unresolved" -> BadgeTone.ERROR
+                                                "confused", "requesting_human" -> BadgeTone.WARNING
+                                                "satisfied" -> BadgeTone.SUCCESS
+                                                else -> BadgeTone.INFO
+                                            }
+                                        )
+                                    }
+                                    if (conversation?.requiresHumanSupport == true) {
+                                        StatusPill(label = "Needs Boss", tone = BadgeTone.ERROR)
+                                    }
+                                }
+                                if (!aiSummary.isNullOrBlank()) {
+                                    Text(
+                                        text = "AI Insight: $aiSummary",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
@@ -517,6 +944,7 @@ private fun PrivateChatThreadPane(
             }
         }
 
+        // Messages List
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when (messagesState) {
                 is UiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -524,13 +952,12 @@ private fun PrivateChatThreadPane(
                 }
                 is UiState.Error -> EmptyStateView("Unable to load messages", messagesState.message)
                 is UiState.Success -> {
-                    val displayed = messages
-                    if (displayed.isEmpty()) {
+                    if (messages.isEmpty() && !isAiThinking) {
                         if (!isAdminViewer) {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
                                     modifier = Modifier.padding(24.dp)
                                 ) {
                                     Surface(
@@ -538,7 +965,7 @@ private fun PrivateChatThreadPane(
                                         color = Color.White,
                                         border = BorderStroke(1.8.dp, VipGold.copy(alpha = 0.75f)),
                                         shadowElevation = 6.dp,
-                                        modifier = Modifier.size(96.dp)
+                                        modifier = Modifier.size(88.dp)
                                     ) {
                                         Image(
                                             painter = painterResource(id = R.drawable.yteem_brand_logo),
@@ -548,17 +975,22 @@ private fun PrivateChatThreadPane(
                                         )
                                     }
                                     Text(
-                                        text = "YTEEM help/advise",
+                                        text = "Yteem Helper",
                                         style = MaterialTheme.typography.titleLarge,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Kamaai ke tareeke, tasks, withdrawal ya Boss se meeting book karne ke liye seedha message likho!",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
                         } else {
                             EmptyStateView(
                                 "No messages yet",
-                                "Message $targetMemberName here."
+                                "Message $targetMemberName here. Sending a reply switches this chat to Manual Takeover."
                             )
                         }
                     } else {
@@ -568,7 +1000,7 @@ private fun PrivateChatThreadPane(
                             contentPadding = PaddingValues(12.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(displayed, key = { it.id }) { msg ->
+                            items(messages, key = { it.id }) { msg ->
                                 val isMine = (isAdminViewer && msg.senderRole == MemberRole.ADMIN.name) ||
                                     (!isAdminViewer && msg.senderRole == MemberRole.MEMBER.name)
                                 MessageBubble(
@@ -581,6 +1013,162 @@ private fun PrivateChatThreadPane(
                                     onDelete = { communityViewModel.deleteMessage(targetMemberUid, msg.id) },
                                     onImageClick = { previewImage = it }
                                 )
+                            }
+                            if (isAiThinking && !isAdminViewer) {
+                                item(key = "ai_typing_indicator") {
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = VipViolet.copy(alpha = 0.1f),
+                                        border = BorderStroke(1.dp, VipViolet.copy(alpha = 0.25f))
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(14.dp),
+                                                strokeWidth = 2.dp,
+                                                color = VipViolet
+                                            )
+                                            Text(
+                                                text = "Yteem Helper likh raha hai...",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = VipViolet,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Transparent AI error banner (never hides real failures)
+        if (!isAdminViewer && !aiErrorMessage.isNullOrBlank()) {
+            Surface(
+                color = StatusError.copy(alpha = 0.1f),
+                border = BorderStroke(1.dp, StatusError.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = aiErrorMessage,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = StatusError,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = onDismissAiError, modifier = Modifier.size(24.dp)) {
+                        Icon(Icons.Filled.Close, contentDescription = "Dismiss error", tint = StatusError, modifier = Modifier.size(15.dp))
+                    }
+                }
+            }
+        }
+
+        // Boss Quick Action Strip for Members
+        if (!isAdminViewer) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+            BossQuickActionStrip(
+                pendingRequestsCount = pendingRequestsCount,
+                onSelectAction = onOpenBossAction,
+                onOpenMyRequests = onOpenMyRequests
+            )
+        } else if (smartReplyEnabled) {
+            // Feature 7: Admin Smart Reply Suggestions (NEVER auto-sent!)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = VipViolet, modifier = Modifier.size(16.dp))
+                        Text(
+                            text = "Smart Reply Drafts (Review before sending)",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (isGeneratingSmartReplies) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            TextButton(
+                                onClick = { onGenerateSmartReplies(messages) },
+                                modifier = Modifier.testTag("admin_smart_reply_generate_btn")
+                            ) {
+                                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (smartReplies.isEmpty()) "Suggest" else "Regenerate", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                        if (smartReplies.isNotEmpty()) {
+                            IconButton(onClick = onClearSmartReplies, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Filled.Close, contentDescription = "Dismiss suggestions", modifier = Modifier.size(15.dp))
+                            }
+                        }
+                    }
+                }
+                if (smartReplies.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        smartReplies.forEachIndexed { idx, suggestion ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, VipViolet.copy(alpha = 0.3f)),
+                                modifier = Modifier.width(240.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        StatusPill(label = suggestion.style, tone = BadgeTone.INFO)
+                                        IconButton(
+                                            onClick = { clipboard.setText(AnnotatedString(suggestion.text)) },
+                                            modifier = Modifier.size(26.dp)
+                                        ) {
+                                            Icon(Icons.Filled.ContentCopy, contentDescription = "Copy draft", modifier = Modifier.size(14.dp))
+                                        }
+                                    }
+                                    Text(
+                                        text = suggestion.text,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            messageText = suggestion.text
+                                            onClearSmartReplies()
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                        modifier = Modifier.testTag("smart_reply_insert_$idx")
+                                    ) {
+                                        Text("Insert to Edit & Send", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                    }
+                                }
                             }
                         }
                     }
@@ -684,7 +1272,9 @@ private fun PrivateChatThreadPane(
                 OutlinedTextField(
                     value = messageText,
                     onValueChange = { messageText = it },
-                    placeholder = { Text("Write a private message...") },
+                    placeholder = {
+                        Text(if (isAdminViewer) "Reply directly as Boss..." else "Ask Yteem Helper or message Boss...")
+                    },
                     maxLines = 4,
                     modifier = Modifier.weight(1f).testTag("chat_message_input")
                 )
@@ -703,7 +1293,8 @@ private fun PrivateChatThreadPane(
                             attachmentName = attachName,
                             attachmentData = attachData,
                             replyTo = replyTarget,
-                            existingConversation = conversation
+                            existingConversation = conversation,
+                            aiContextBuilder = aiContextBuilder?.let { builder -> { builder(messages) } }
                         ) {
                             messageText = ""
                             attachType = AttachmentType.NONE
@@ -737,8 +1328,22 @@ private fun MessageBubble(
     onDelete: () -> Unit,
     onImageClick: (String) -> Unit
 ) {
-    val bubbleColor = if (isMine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+    val isAiMsg = msg.senderRole.equals("AI", ignoreCase = true)
+    val isBossMsg = msg.senderRole.equals(MemberRole.ADMIN.name, ignoreCase = true)
+
+    val bubbleColor = when {
+        isMine -> MaterialTheme.colorScheme.primary
+        isAiMsg -> VipViolet.copy(alpha = 0.12f)
+        isBossMsg -> BluePrimary.copy(alpha = 0.14f)
+        else -> MaterialTheme.colorScheme.surfaceVariant
+    }
     val textColor = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+    val borderStroke = when {
+        isMine -> null
+        isAiMsg -> BorderStroke(1.dp, VipViolet.copy(alpha = 0.35f))
+        isBossMsg -> BorderStroke(1.dp, BluePrimary.copy(alpha = 0.35f))
+        else -> null
+    }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -746,15 +1351,37 @@ private fun MessageBubble(
     ) {
         Surface(
             color = bubbleColor,
+            border = borderStroke,
             shape = RoundedCornerShape(
                 topStart = 16.dp,
                 topEnd = 16.dp,
                 bottomStart = if (isMine) 16.dp else 4.dp,
                 bottomEnd = if (isMine) 4.dp else 16.dp
             ),
-            modifier = Modifier.widthIn(max = 310.dp)
+            modifier = Modifier.widthIn(max = 316.dp)
         ) {
             Column(modifier = Modifier.padding(11.dp)) {
+                if (!isMine && (isAiMsg || isBossMsg)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(bottom = 4.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isAiMsg) Icons.Filled.AutoAwesome else Icons.Filled.SupportAgent,
+                            contentDescription = null,
+                            tint = if (isAiMsg) VipViolet else BluePrimary,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = if (isAiMsg) "Yteem Helper" else "Boss",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (isAiMsg) VipViolet else BluePrimary
+                        )
+                    }
+                }
+
                 if (!msg.replyToSnippet.isNullOrBlank()) {
                     Surface(
                         color = Color.Black.copy(alpha = if (isMine) 0.18f else 0.08f),

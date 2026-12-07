@@ -1,7 +1,12 @@
 package com.example
 
+import com.example.data.model.AiMode
 import com.example.data.model.AppTimestamp
+import com.example.data.model.BossMeetingScheduler
+import com.example.data.model.BossRequestStatus
+import com.example.data.model.BossRequestType
 import com.example.data.model.CLAIM_COUNTDOWN_MS
+import com.example.data.model.Conversation
 import com.example.data.model.CreatorLevel
 import com.example.data.model.CreatorLevelCalculator
 import com.example.data.model.InstagramStoryRewardChart
@@ -200,5 +205,229 @@ class ExampleUnitTest {
     )
     assertEquals("Bank · ••••9012 · SBIN0001234", bankWd.userPayoutSummary())
     assertEquals("Bank: Rahul Kumar · A/C 123456789012 · IFSC SBIN0001234", bankWd.adminPayoutDetails())
+  }
+
+  @Test
+  fun bossMeetingSchedulerGeneratesIstWindowAndBlocksConflicts() {
+    // 2026-12-10 08:00 AM IST -> 02:30 UTC
+    val morningIstMs = AppTimestamp.parseIso("2026-12-10T02:30:00Z")!!.toDate().time
+    val allSlots = BossMeetingScheduler.generateAvailableSlotsForDate(
+      dateIsoIst = "2026-12-10",
+      startTimeHm = "10:10",
+      endTimeHm = "16:00",
+      durationMins = 15,
+      bufferMins = 5,
+      bookedRangesMillis = emptyList(),
+      nowMillis = morningIstMs
+    )
+    // 10:10 to 16:00 = 350 mins; step = 20m, duration = 15m -> 17 slots (10:10..15:30 -> 15:45) + 15:50..16:05 exceeds 16:00 -> 17 slots
+    assertEquals(17, allSlots.size)
+    assertEquals("10:10 AM – 10:25 AM", allSlots.first().displayLabel)
+    assertEquals("03:30 PM – 03:45 PM", allSlots.last().displayLabel)
+
+    // Booking the first slot removes it from available list (zero double-booking!)
+    val booked = allSlots.first()
+    val remaining = BossMeetingScheduler.generateAvailableSlotsForDate(
+      dateIsoIst = "2026-12-10",
+      startTimeHm = "10:10",
+      endTimeHm = "16:00",
+      durationMins = 15,
+      bufferMins = 5,
+      bookedRangesMillis = listOf(booked.startMillis to booked.endMillis),
+      nowMillis = morningIstMs
+    )
+    assertEquals(16, remaining.size)
+    assertFalse(remaining.any { it.startIso == booked.startIso })
+    assertEquals("10:30 AM – 10:45 AM", remaining.first().displayLabel)
+  }
+
+  @Test
+  fun aiReplyCommitGuardRespectsToggleTakeoverAndNonce() {
+    val activeConv = Conversation(
+      memberUid = "u1",
+      aiEnabled = true,
+      aiMode = AiMode.AUTOMATIC.value,
+      aiGenerationNonce = 5L
+    )
+    assertTrue(BossMeetingScheduler.canCommitAiReply(activeConv, expectedNonce = 5L))
+    // Stale nonce (e.g. admin toggled or user sent newer message mid-generation) must be rejected
+    assertFalse(BossMeetingScheduler.canCommitAiReply(activeConv, expectedNonce = 4L))
+    // AI Disabled must be rejected immediately
+    assertFalse(BossMeetingScheduler.canCommitAiReply(activeConv.copy(aiEnabled = false), expectedNonce = 5L))
+    // Manual takeover must be rejected immediately
+    assertFalse(BossMeetingScheduler.canCommitAiReply(activeConv.copy(aiMode = AiMode.HUMAN.value), expectedNonce = 5L))
+    assertFalse(BossMeetingScheduler.canCommitAiReply(null, expectedNonce = 5L))
+  }
+
+  @Test
+  fun bossRequestStatusLabelsAndTerminalChecksWork() {
+    assertEquals("Meeting Confirmed", BossRequestStatus.CONFIRMED.displayFor(BossRequestType.MEETING))
+    assertEquals("Call Accepted", BossRequestStatus.ACCEPTED.displayFor(BossRequestType.VOICE_CALL))
+    assertEquals("Waiting for Boss", BossRequestStatus.WAITING_FOR_BOSS.displayFor(BossRequestType.DIRECT_CHAT))
+    assertEquals("New", BossRequestStatus.PENDING.displayFor(BossRequestType.SUGGESTION))
+    assertTrue(BossRequestStatus.RESOLVED.isTerminal)
+    assertTrue(BossRequestStatus.COMPLETED.isTerminal)
+    assertFalse(BossRequestStatus.WAITING_FOR_BOSS.isTerminal)
+  }
+
+  @Test
+  fun adminRbacPolicyEnforcesRolePermissionsStrictly() {
+    val superAdmin = com.example.data.model.UserProfile(
+      uid = "a1", role = "ADMIN", adminRole = "SUPER_ADMIN"
+    )
+    val supportAdmin = com.example.data.model.UserProfile(
+      uid = "a2", role = "ADMIN", adminRole = "SUPPORT_ADMIN"
+    )
+    val paymentAdmin = com.example.data.model.UserProfile(
+      uid = "a3", role = "ADMIN", adminRole = "PAYMENT_ADMIN"
+    )
+    val regularMember = com.example.data.model.UserProfile(
+      uid = "m1", role = "MEMBER", adminRole = "SUPER_ADMIN"
+    )
+
+    assertTrue(com.example.data.model.AdminRbacPolicy.hasPermission(superAdmin, com.example.data.model.AdminPermission.MANAGE_ADMIN_ROLES))
+    assertTrue(com.example.data.model.AdminRbacPolicy.hasPermission(superAdmin, com.example.data.model.AdminPermission.VIEW_FINANCE))
+
+    assertTrue(com.example.data.model.AdminRbacPolicy.hasPermission(supportAdmin, com.example.data.model.AdminPermission.VIEW_COMMUNICATION))
+    assertFalse(com.example.data.model.AdminRbacPolicy.hasPermission(supportAdmin, com.example.data.model.AdminPermission.VIEW_FINANCE))
+    assertFalse(com.example.data.model.AdminRbacPolicy.hasPermission(supportAdmin, com.example.data.model.AdminPermission.MANAGE_ADMIN_ROLES))
+
+    assertTrue(com.example.data.model.AdminRbacPolicy.hasPermission(paymentAdmin, com.example.data.model.AdminPermission.MANAGE_FINANCE))
+    assertFalse(com.example.data.model.AdminRbacPolicy.hasPermission(paymentAdmin, com.example.data.model.AdminPermission.MANAGE_TASKS))
+
+    // Non-admin user must never receive admin permissions regardless of adminRole field
+    assertFalse(com.example.data.model.AdminRbacPolicy.hasPermission(regularMember, com.example.data.model.AdminPermission.VIEW_DASHBOARD))
+  }
+
+  @Test
+  fun dailyReportEngineComputesRealAnalyticsDeltasAndCsvEscaping() {
+    val now = AppTimestamp.parseIso("2026-12-06T12:00:00Z")!!.toDate().time
+    val start = now - 3_600_000L * 6
+    val end = now + 3_600_000L * 6
+    val inWindow = AppTimestamp(seconds = now / 1000L)
+    val oldTs = AppTimestamp(seconds = (now - 86_400_000L * 10) / 1000L)
+
+    val users = listOf(
+      com.example.data.model.UserProfile(uid = "u1", fullName = "Asha", role = "MEMBER", status = "ACTIVE", joinedAt = inWindow, lastActiveAt = inWindow),
+      com.example.data.model.UserProfile(uid = "u2", fullName = "Ravi", role = "MEMBER", status = "ACTIVE", joinedAt = oldTs, lastActiveAt = inWindow)
+    )
+    val submissions = listOf(
+      TaskSubmission(id = "s1", creatorUid = "u1", platform = "INSTAGRAM", category = "STORY_TASK", status = "APPROVED", calculatedReward = 100L, createdAt = inWindow),
+      TaskSubmission(id = "s2", creatorUid = "u2", platform = "YOUTUBE", category = "VIDEO_TASK", status = "PENDING", calculatedReward = 500L, createdAt = inWindow)
+    )
+    val transactions = listOf(
+      com.example.data.model.WalletTransaction(id = "t1", memberUid = "u1", direction = "CREDIT", amount = 100L, createdAt = inWindow)
+    )
+    val withdrawals = listOf(
+      WithdrawalRequest(id = "w1", memberUid = "u1", amount = 100L, status = "PENDING", createdAt = inWindow)
+    )
+    val bossRequests = listOf(
+      com.example.data.model.BossRequest(id = "b1", memberUid = "u1", requestType = "COMPLAINT", status = "PENDING", createdAt = inWindow)
+    )
+    val conversations = listOf(
+      Conversation(memberUid = "u1", updatedAt = inWindow, handoffStatus = "requested")
+    )
+
+    val report = com.example.data.model.DailyReportEngine.computeReport(
+      periodLabel = "Today, \"Live\"",
+      startMillis = start,
+      endMillis = end,
+      users = users,
+      submissions = submissions,
+      transactions = transactions,
+      withdrawals = withdrawals,
+      bossRequests = bossRequests,
+      conversations = conversations,
+      nowMillis = now
+    )
+
+    assertEquals(2, report.totalRegisteredUsers)
+    assertEquals(1, report.newUsersInPeriod)
+    assertEquals(2, report.totalSubmissionsInPeriod)
+    assertEquals(1, report.approvedSubmissions)
+    assertEquals(1, report.pendingSubmissions)
+    assertEquals(100L, report.totalApprovedRewards)
+    assertEquals(100L, report.totalWalletCredits)
+    assertEquals(1, report.pendingWithdrawals)
+    assertEquals(1, report.pendingComplaints)
+
+    val csv = com.example.data.model.DailyReportEngine.toCsv(report)
+    assertTrue(csv.contains("\"Today, \"\"Live\"\"\""))
+    assertTrue(csv.contains("Finance,Approved Rewards (INR),100"))
+  }
+
+  @Test
+  fun suspiciousScannerDetectsAdvisorySignalsWithoutAutoMutatingUsers() {
+    val now = AppTimestamp(seconds = 1_765_000_000L)
+    val users = listOf(
+      com.example.data.model.UserProfile(uid = "u1", memberCode = "YT1001", status = "ACTIVE"),
+      com.example.data.model.UserProfile(uid = "u2", memberCode = "YT1002", status = "ACTIVE")
+    )
+    val submissions = listOf(
+      TaskSubmission(id = "s1", creatorUid = "u1", normalizedLink = "instagram.com/reel/dup1", status = "REJECTED", createdAt = now),
+      TaskSubmission(id = "s2", creatorUid = "u2", normalizedLink = "instagram.com/reel/dup1", status = "PENDING", createdAt = now),
+      TaskSubmission(id = "s3", creatorUid = "u1", normalizedLink = "instagram.com/reel/a", status = "REJECTED", createdAt = now),
+      TaskSubmission(id = "s4", creatorUid = "u1", normalizedLink = "instagram.com/reel/b", status = "REJECTED", createdAt = now)
+    )
+
+    val signals = com.example.data.model.SuspiciousPatternScanner.scan(
+      users = users,
+      submissions = submissions,
+      withdrawals = emptyList(),
+      transactions = emptyList()
+    )
+
+    assertTrue(signals.any { it.signalType == "DUPLICATE_LINK" && it.severity == "HIGH" })
+    assertTrue(signals.any { it.signalType == "REPEATED_REJECTIONS" && it.memberUid == "u1" })
+    // Verify scanner never alters user statuses
+    assertTrue(users.all { it.status == "ACTIVE" })
+  }
+
+  @Test
+  fun autoFollowUpEvaluatorAndKnowledgeConflictDetectorWork() {
+    val now = 1_765_100_000_000L
+    val oldTs = AppTimestamp(seconds = (now - 30L * 3_600_000L) / 1000L)
+    val pendingSub = TaskSubmission(id = "sub1", submissionCode = "SB1", creatorUid = "u1", campaignTitle = "Story", status = "PENDING", createdAt = oldTs)
+    val approvedSub = TaskSubmission(id = "sub2", submissionCode = "SB2", creatorUid = "u1", campaignTitle = "Reel", status = "APPROVED", createdAt = oldTs)
+
+    val candidates = com.example.data.model.AutoFollowUpEvaluator.evaluateCandidates(
+      bossRequests = emptyList(),
+      submissions = listOf(pendingSub, approvedSub),
+      withdrawals = emptyList(),
+      delayHours = 24,
+      nowMillis = now
+    )
+    assertEquals(1, candidates.size)
+    assertEquals("FU_TASK:sub1", candidates.first().dedupeKey)
+
+    val resolvedIds = com.example.data.model.AutoFollowUpEvaluator.findResolvedFollowUpIds(
+      existingFollowUps = listOf(
+        com.example.data.model.AiFollowUp(id = "fu1", followupType = "TASK", refId = "sub2", status = "SCHEDULED"),
+        com.example.data.model.AiFollowUp(id = "fu2", followupType = "TASK", refId = "sub1", status = "SCHEDULED")
+      ),
+      bossRequests = emptyList(),
+      submissions = listOf(pendingSub, approvedSub),
+      withdrawals = emptyList()
+    )
+    assertEquals(listOf("fu1"), resolvedIds)
+
+    val existing = listOf(
+      com.example.data.model.KnowledgeArticle(
+        id = "k1",
+        title = "Minimum Withdrawal Policy",
+        category = "Rewards & Payouts",
+        content = "Minimum withdrawal is ₹100.",
+        status = "PUBLISHED"
+      )
+    )
+    val warning = com.example.data.model.KnowledgeConflictDetector.detectConflict(
+      candidateTitle = "Minimum Withdrawal Rule",
+      candidateCategory = "Rewards & Payouts",
+      candidateContent = "Minimum withdrawal is ₹250.",
+      candidateId = "k2",
+      existingArticles = existing
+    )
+    assertNotNull(warning)
+    assertTrue(warning!!.contains("conflict", ignoreCase = true))
   }
 }

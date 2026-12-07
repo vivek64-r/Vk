@@ -106,6 +106,19 @@ data class AppSettings(
     val minWithdrawalAmount: Long = 100L,
     val supportReplyTargetHours: Long = 2L,
     val telegramUrl: String = "https://t.me/yteemofficial",
+    val bossMeetingStartTime: String = "10:10",
+    val bossMeetingEndTime: String = "16:00",
+    val bossTimezone: String = "Asia/Kolkata",
+    val bossMeetingDurationMins: Int = 15,
+    val bossMeetingBufferMins: Int = 5,
+    val bossCallsEnabled: Boolean = true,
+    val globalAiEnabled: Boolean = true,
+    val defaultNewUserAiEnabled: Boolean = true,
+    val smartReplyEnabled: Boolean = true,
+    val dailyReportTimeIst: String = "21:00",
+    val alertEnabledCategories: List<String> = MessagePriorityCategory.DEFAULT_TRIGGER_CATEGORIES,
+    val followupDelayHours: Int = 24,
+    val referralCommissionAmount: Long = 50L,
     val termsSummary: String = "All community posts, tasks, creator records, and payouts follow yteem moderation and verification rules.",
     val privacySummary: String = "Your private profile, login credentials, direct support messages, wallet balance, and work history are strictly isolated.",
     val updatedAt: AppTimestamp? = null
@@ -138,12 +151,17 @@ data class UserProfile(
     val notifyPosts: Boolean = true,
     val notifyWork: Boolean = true,
     val notifyWallet: Boolean = true,
+    val preferredLanguage: String = UserLanguageOption.AUTO.code,
+    val adminRole: String = "MEMBER",
+    val lastActiveAt: AppTimestamp? = null,
     val joinedAt: AppTimestamp? = null,
     val updatedAt: AppTimestamp? = null
 ) {
     val roleEnum: MemberRole get() = enumValueOrDefault(role, MemberRole.MEMBER)
     val statusEnum: MemberStatus get() = enumValueOrDefault(status, MemberStatus.ACTIVE)
     val isAdminUser: Boolean get() = roleEnum == MemberRole.ADMIN
+    val adminRoleEnum: AdminRoleType get() = AdminRoleType.fromRaw(adminRole, isAdminUser)
+    val preferredLanguageEnum: UserLanguageOption get() = UserLanguageOption.fromCode(preferredLanguage)
 }
 
 @Keep
@@ -227,8 +245,27 @@ data class Conversation(
     val unreadByAdmin: Long = 0L,
     val unreadByMember: Long = 0L,
     val pinned: Boolean = false,
+    val aiEnabled: Boolean = true,
+    val aiMode: String = AiMode.AUTOMATIC.value,
+    val handoffStatus: String = HandoffStatus.NONE.value,
+    val aiUpdatedBy: String? = null,
+    val aiUpdatedAt: AppTimestamp? = null,
+    val lastAiReplyAt: AppTimestamp? = null,
+    val aiGenerationNonce: Long = 0L,
+    val moodSignal: String? = null,
+    val conversationCategory: String? = null,
+    val priorityLevel: String? = null,
+    val aiShortSummary: String? = null,
+    val lastAiError: String? = null,
     val updatedAt: AppTimestamp? = null
-)
+) {
+    val aiModeEnum: AiMode get() = AiMode.fromRaw(aiMode)
+    val handoffStatusEnum: HandoffStatus get() = HandoffStatus.fromRaw(handoffStatus)
+    val isAiActive: Boolean get() = aiEnabled && aiModeEnum == AiMode.AUTOMATIC
+    val requiresHumanSupport: Boolean get() = handoffStatusEnum == HandoffStatus.REQUESTED
+    val moodSignalEnum: MoodSignal? get() = moodSignal?.takeIf { it.isNotBlank() }?.let { MoodSignal.fromRaw(it) }
+    val categoryEnum: MessagePriorityCategory? get() = conversationCategory?.takeIf { it.isNotBlank() }?.let { MessagePriorityCategory.fromRaw(it) }
+}
 
 @Keep
 data class DirectMessage(

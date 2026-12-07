@@ -1,6 +1,10 @@
 package com.example.ui.viewmodel
 
 import android.content.Context
+import com.example.ai.BossAiAssistantService
+import com.example.ai.YteemHelperAiService
+import com.example.data.repository.BossCommRepository
+import com.example.data.repository.BossControlRepository
 import com.example.data.repository.CommunityRepository
 import com.example.data.repository.FeedRepository
 import com.example.data.repository.SessionStore
@@ -16,6 +20,10 @@ class AppContainer private constructor(appContext: Context) {
     val userRepo = UserAndSettingsRepository(supabaseClient)
     val feedRepo = FeedRepository(supabaseClient)
     val communityRepo = CommunityRepository(supabaseClient)
+    val bossCommRepo = BossCommRepository(supabaseClient)
+    val bossControlRepo = BossControlRepository(supabaseClient)
+    val yteemHelperAi = YteemHelperAiService()
+    val bossAiAssistant = BossAiAssistantService()
     val workRepo = WorkRepository(supabaseClient)
     val walletRepo = WalletRepository(supabaseClient)
     val themePreferences = ThemePreferences(appContext)
