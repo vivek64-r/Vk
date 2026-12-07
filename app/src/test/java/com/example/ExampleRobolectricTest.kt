@@ -52,10 +52,21 @@ class ExampleRobolectricTest {
     assertFalse(GeminiDirectRestClient.isConfigured("  "))
     assertFalse(GeminiDirectRestClient.isConfigured("short"))
     assertTrue(GeminiDirectRestClient.isConfigured("AIzaSyTestFakeKeyValue1234567890"))
+    assertTrue(GeminiDirectRestClient.isConfigured("AQ.Ab8RN6TestFakeVertexExpressKey123456"))
+    assertTrue(GeminiDirectRestClient.isVertexExpressKey("AQ.Ab8RN6TestFakeVertexExpressKey123456"))
+    assertFalse(GeminiDirectRestClient.isVertexExpressKey("AIzaSyTestFakeKeyValue1234567890"))
 
     assertEquals(
       "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
       GeminiDirectRestClient.buildEndpointUrl("gemini-3.5-flash-lite")
+    )
+    assertEquals(
+      "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent",
+      GeminiDirectRestClient.buildEndpointUrl("gemini-2.5-flash", "AQ.Ab8RN6TestFakeVertexExpressKey123456")
+    )
+    assertEquals(
+      listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3.5-flash-lite"),
+      GeminiDirectRestClient.resolveCandidateModels("gemini-3.5-flash-lite", "AQ.Ab8RN6TestFakeVertexExpressKey123456")
     )
 
     val schema = GeminiJsonSchema.obj(

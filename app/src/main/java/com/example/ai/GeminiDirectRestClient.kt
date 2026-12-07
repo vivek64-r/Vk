@@ -70,7 +70,8 @@ object GeminiJsonSchema {
  */
 object GeminiDirectRestClient {
 
-    private const val BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+    private const val GEMINI_DEV_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+    private const val VERTEX_EXPRESS_BASE_URL = "https://aiplatform.googleapis.com/v1/publishers/google/models"
 
     fun resolvedApiKey(rawKey: String = BuildConfig.GEMINI_API_KEY): String = rawKey.trim()
 
@@ -84,8 +85,23 @@ object GeminiDirectRestClient {
         return true
     }
 
-    internal fun buildEndpointUrl(modelName: String): String =
-        "$BASE_URL/${modelName.trim()}:generateContent"
+    fun isVertexExpressKey(rawKey: String = BuildConfig.GEMINI_API_KEY): Boolean =
+        resolvedApiKey(rawKey).startsWith("AQ.")
+
+    internal fun buildEndpointUrl(modelName: String, apiKey: String = ""): String {
+        val base = if (isVertexExpressKey(apiKey)) VERTEX_EXPRESS_BASE_URL else GEMINI_DEV_BASE_URL
+        return "$base/${modelName.trim()}:generateContent"
+    }
+
+    internal fun resolveCandidateModels(requestedModel: String, apiKey: String): List<String> {
+        val req = requestedModel.trim()
+        val ordered = if (isVertexExpressKey(apiKey)) {
+            listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", req)
+        } else {
+            listOf(req, "gemini-2.5-flash", "gemini-2.5-flash-lite")
+        }
+        return ordered.filter { it.isNotBlank() }.distinct()
+    }
 
     internal fun buildRequestBody(
         systemPrompt: String,
@@ -113,7 +129,7 @@ object GeminiDirectRestClient {
         val root = JSONObject().apply {
             if (systemPrompt.isNotBlank()) {
                 put(
-                    "system_instruction",
+                    "systemInstruction",
                     JSONObject().put(
                         "parts",
                         JSONArray().put(JSONObject().put("text", systemPrompt))
@@ -195,39 +211,38 @@ object GeminiDirectRestClient {
             )
         }
 
-        return@withContext try {
-            executeRequest(
-                modelName = modelName,
-                systemPrompt = systemPrompt,
-                userPrompt = userPrompt,
-                temperature = temperature,
-                maxOutputTokens = maxOutputTokens,
-                responseSchema = responseSchema,
-                thinkingLevel = thinkingLevel,
-                timeoutMs = timeoutMs,
-                apiKey = key
-            )
-        } catch (e: GeminiHttpException) {
-            val lower = e.message.lowercase()
-            if (e.httpCode == 400 && !thinkingLevel.isNullOrBlank() && lower.contains("thinking")) {
-                executeRequest(
-                    modelName = modelName,
+        val candidates = resolveCandidateModels(modelName, key)
+        var lastError: Exception? = null
+
+        for (candidateModel in candidates) {
+            val effectiveThinking = if (candidateModel.startsWith("gemini-2.") || isVertexExpressKey(key)) {
+                null
+            } else {
+                thinkingLevel
+            }
+            try {
+                return@withContext executeWithAdaptiveRetry(
+                    modelName = candidateModel,
                     systemPrompt = systemPrompt,
                     userPrompt = userPrompt,
                     temperature = temperature,
                     maxOutputTokens = maxOutputTokens,
                     responseSchema = responseSchema,
-                    thinkingLevel = null,
+                    thinkingLevel = effectiveThinking,
                     timeoutMs = timeoutMs,
                     apiKey = key
                 )
-            } else {
+            } catch (e: GeminiHttpException) {
+                lastError = e
+                // If model ID isn't available for this key/endpoint, try next candidate model
+                if (e.httpCode == 404) continue
                 throw e
             }
         }
+        throw (lastError ?: IOException("Gemini API request failed for all candidate models."))
     }
 
-    private fun executeRequest(
+    private fun executeWithAdaptiveRetry(
         modelName: String,
         systemPrompt: String,
         userPrompt: String,
@@ -238,7 +253,67 @@ object GeminiDirectRestClient {
         timeoutMs: Long,
         apiKey: String
     ): String {
-        val endpoint = buildEndpointUrl(modelName)
+        val primaryBase = if (isVertexExpressKey(apiKey)) VERTEX_EXPRESS_BASE_URL else GEMINI_DEV_BASE_URL
+        val alternateBase = if (isVertexExpressKey(apiKey)) GEMINI_DEV_BASE_URL else VERTEX_EXPRESS_BASE_URL
+
+        return try {
+            executeRequest(
+                endpoint = "$primaryBase/${modelName.trim()}:generateContent",
+                systemPrompt = systemPrompt,
+                userPrompt = userPrompt,
+                temperature = temperature,
+                maxOutputTokens = maxOutputTokens,
+                responseSchema = responseSchema,
+                thinkingLevel = thinkingLevel,
+                timeoutMs = timeoutMs,
+                apiKey = apiKey
+            )
+        } catch (e: GeminiHttpException) {
+            val lower = e.message.lowercase()
+            when {
+                e.httpCode == 400 && !thinkingLevel.isNullOrBlank() && lower.contains("thinking") -> {
+                    executeRequest(
+                        endpoint = "$primaryBase/${modelName.trim()}:generateContent",
+                        systemPrompt = systemPrompt,
+                        userPrompt = userPrompt,
+                        temperature = temperature,
+                        maxOutputTokens = maxOutputTokens,
+                        responseSchema = responseSchema,
+                        thinkingLevel = null,
+                        timeoutMs = timeoutMs,
+                        apiKey = apiKey
+                    )
+                }
+                e.httpCode in setOf(401, 403) -> {
+                    // Fallback to alternate Google endpoint in case key type differs
+                    executeRequest(
+                        endpoint = "$alternateBase/${modelName.trim()}:generateContent",
+                        systemPrompt = systemPrompt,
+                        userPrompt = userPrompt,
+                        temperature = temperature,
+                        maxOutputTokens = maxOutputTokens,
+                        responseSchema = responseSchema,
+                        thinkingLevel = null,
+                        timeoutMs = timeoutMs,
+                        apiKey = apiKey
+                    )
+                }
+                else -> throw e
+            }
+        }
+    }
+
+    private fun executeRequest(
+        endpoint: String,
+        systemPrompt: String,
+        userPrompt: String,
+        temperature: Float,
+        maxOutputTokens: Int,
+        responseSchema: JSONObject?,
+        thinkingLevel: String?,
+        timeoutMs: Long,
+        apiKey: String
+    ): String {
         val payload = buildRequestBody(
             systemPrompt = systemPrompt,
             userPrompt = userPrompt,
