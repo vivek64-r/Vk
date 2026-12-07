@@ -430,4 +430,77 @@ class ExampleUnitTest {
     assertNotNull(warning)
     assertTrue(warning!!.contains("conflict", ignoreCase = true))
   }
+
+  @Test
+  fun appUpdateEvaluatorEnforcesVersionHttpsAndSessionDismissal() {
+    val validUrl = "https://releases.yteem.app/yteem-v2.apk"
+    assertTrue(com.example.data.model.AppUpdateEvaluator.isValidHttpsUrl(validUrl))
+    assertFalse(com.example.data.model.AppUpdateEvaluator.isValidHttpsUrl("http://insecure.example.com/app.apk"))
+    assertFalse(com.example.data.model.AppUpdateEvaluator.isValidHttpsUrl("javascript:alert(1)"))
+
+    val activeUpdate = com.example.data.model.AppSettings(
+      updateEnabled = true,
+      latestVersionCode = 3,
+      latestVersionName = "3.0",
+      updateDownloadUrl = validUrl
+    )
+
+    // Shows for older installed build (v2 < v3)
+    assertTrue(
+      com.example.data.model.AppUpdateEvaluator.shouldShowUpdatePopup(
+        installedVersionCode = 2,
+        settings = activeUpdate,
+        dismissedVersionCodeInSession = null
+      )
+    )
+    // Suppressed after user taps Later for v3 in same session
+    assertFalse(
+      com.example.data.model.AppUpdateEvaluator.shouldShowUpdatePopup(
+        installedVersionCode = 2,
+        settings = activeUpdate,
+        dismissedVersionCodeInSession = 3
+      )
+    )
+    // Re-appears live if Admin publishes v4 during same session
+    assertTrue(
+      com.example.data.model.AppUpdateEvaluator.shouldShowUpdatePopup(
+        installedVersionCode = 2,
+        settings = activeUpdate.copy(latestVersionCode = 4, latestVersionName = "4.0"),
+        dismissedVersionCodeInSession = 3
+      )
+    )
+    // Never shows when already on latest version or toggle paused
+    assertFalse(
+      com.example.data.model.AppUpdateEvaluator.shouldShowUpdatePopup(
+        installedVersionCode = 3,
+        settings = activeUpdate,
+        dismissedVersionCodeInSession = null
+      )
+    )
+    assertFalse(
+      com.example.data.model.AppUpdateEvaluator.shouldShowUpdatePopup(
+        installedVersionCode = 2,
+        settings = activeUpdate.copy(updateEnabled = false),
+        dismissedVersionCodeInSession = null
+      )
+    )
+
+    // Admin validation catches missing HTTPS link when live toggle is ON
+    assertNotNull(
+      com.example.data.model.AppUpdateEvaluator.validateAdminReleaseConfig(
+        updateEnabled = true,
+        versionCode = 3,
+        versionName = "3.0",
+        downloadUrl = "http://not-https.com/app.apk"
+      )
+    )
+    assertNull(
+      com.example.data.model.AppUpdateEvaluator.validateAdminReleaseConfig(
+        updateEnabled = true,
+        versionCode = 3,
+        versionName = "3.0",
+        downloadUrl = validUrl
+      )
+    )
+  }
 }

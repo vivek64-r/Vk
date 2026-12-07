@@ -102,19 +102,23 @@ import com.example.data.model.Wallet
 import com.example.data.model.WithdrawalRequest
 import com.example.data.repository.ImageCompressionHelper
 import com.example.ui.components.BadgeTone
+import com.example.ui.components.ColorfulCircleIconBadge
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.EncodedOrRemoteImage
 import com.example.ui.components.FullScreenImageDialog
 import com.example.ui.components.MemberAvatar
 import com.example.ui.components.MemberCodeBadge
 import com.example.ui.components.StatusPill
+import com.example.ui.components.YteemIconGradients
 import com.example.ui.components.formatRelativeTime
 import com.example.ui.components.formatTimestamp
 import com.example.ui.theme.BluePrimary
 import com.example.ui.theme.StatusError
 import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.StatusWarning
+import com.example.ui.theme.VipCyan
 import com.example.ui.theme.VipGold
+import com.example.ui.theme.VipMagenta
 import com.example.ui.theme.VipViolet
 import com.example.ui.viewmodel.CommunityViewModel
 import com.example.ui.viewmodel.UiState
@@ -461,9 +465,9 @@ private fun AdminConversationListPane(
         ) {
             Text("Member Inboxes", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             TextButton(onClick = onOpenBroadcast, modifier = Modifier.testTag("broadcast_message_button")) {
-                Icon(Icons.Filled.Campaign, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(Icons.Filled.Campaign, contentDescription = null, tint = VipMagenta, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("Broadcast")
+                Text("Broadcast", color = VipMagenta, fontWeight = FontWeight.Bold)
             }
         }
         Spacer(Modifier.height(6.dp))
@@ -471,7 +475,7 @@ private fun AdminConversationListPane(
             value = search,
             onValueChange = { search = it },
             label = { Text("Search by Member ID (YT...) or Name") },
-            leadingIcon = { Icon(Icons.Filled.Search, null) },
+            leadingIcon = { Icon(Icons.Filled.Search, null, tint = VipCyan) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth().testTag("admin_inbox_search")
         )
@@ -727,8 +731,8 @@ private fun PrivateChatThreadPane(
                                         Icon(
                                             Icons.Filled.Language,
                                             contentDescription = "Select language",
-                                            modifier = Modifier.size(13.dp),
-                                            tint = MaterialTheme.colorScheme.primary
+                                            modifier = Modifier.size(14.dp),
+                                            tint = VipCyan
                                         )
                                         Text(
                                             text = viewerProfile.preferredLanguageEnum.nativeLabel,
@@ -1237,12 +1241,18 @@ private fun PrivateChatThreadPane(
                         onClick = { showAttachMenu = true },
                         modifier = Modifier.minimumInteractiveComponentSize().testTag("chat_attach_button")
                     ) {
-                        Icon(Icons.Filled.AttachFile, contentDescription = "Attach photo, screenshot, or document")
+                        ColorfulCircleIconBadge(
+                            icon = Icons.Filled.AttachFile,
+                            contentDescription = "Attach photo, screenshot, or document",
+                            gradientColors = YteemIconGradients.VioletPink,
+                            containerSize = 36.dp,
+                            iconSize = 19.dp
+                        )
                     }
                     DropdownMenu(expanded = showAttachMenu, onDismissRequest = { showAttachMenu = false }) {
                         DropdownMenuItem(
                             text = { Text("Photo") },
-                            leadingIcon = { Icon(Icons.Filled.Photo, null) },
+                            leadingIcon = { Icon(Icons.Filled.Photo, null, tint = VipMagenta) },
                             onClick = {
                                 showAttachMenu = false
                                 attachType = AttachmentType.PHOTO
@@ -1251,7 +1261,7 @@ private fun PrivateChatThreadPane(
                         )
                         DropdownMenuItem(
                             text = { Text("Screenshot") },
-                            leadingIcon = { Icon(Icons.Filled.Screenshot, null) },
+                            leadingIcon = { Icon(Icons.Filled.Screenshot, null, tint = VipCyan) },
                             onClick = {
                                 showAttachMenu = false
                                 attachType = AttachmentType.SCREENSHOT
@@ -1260,7 +1270,7 @@ private fun PrivateChatThreadPane(
                         )
                         DropdownMenuItem(
                             text = { Text("Document") },
-                            leadingIcon = { Icon(Icons.Filled.Description, null) },
+                            leadingIcon = { Icon(Icons.Filled.Description, null, tint = VipGold) },
                             onClick = {
                                 showAttachMenu = false
                                 documentPicker.launch(arrayOf("*/*"))
@@ -1279,6 +1289,7 @@ private fun PrivateChatThreadPane(
                     modifier = Modifier.weight(1f).testTag("chat_message_input")
                 )
                 Spacer(Modifier.width(6.dp))
+                val canSend = messageText.isNotBlank() || attachType != AttachmentType.NONE
                 IconButton(
                     onClick = {
                         communityViewModel.sendMessage(
@@ -1303,10 +1314,23 @@ private fun PrivateChatThreadPane(
                             replyTarget = null
                         }
                     },
-                    enabled = messageText.isNotBlank() || attachType != AttachmentType.NONE,
+                    enabled = canSend,
                     modifier = Modifier.minimumInteractiveComponentSize().testTag("chat_send_button")
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send message", tint = MaterialTheme.colorScheme.primary)
+                    ColorfulCircleIconBadge(
+                        icon = Icons.AutoMirrored.Filled.Send,
+                        contentDescription = "Send message",
+                        gradientColors = if (canSend) {
+                            YteemIconGradients.ChatCyanBlue
+                        } else {
+                            listOf(
+                                MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+                                MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                            )
+                        },
+                        containerSize = 38.dp,
+                        iconSize = 19.dp
+                    )
                 }
             }
         }

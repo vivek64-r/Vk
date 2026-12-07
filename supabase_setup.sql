@@ -4671,6 +4671,14 @@ GRANT EXECUTE ON FUNCTION public.yteem_admin_log_ai_action(text, text, boolean, 
 GRANT EXECUTE ON FUNCTION public.yteem_super_admin_set_role(text, text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.yteem_admin_update_control_settings(boolean, boolean, boolean, text, jsonb, integer, bigint) TO anon, authenticated;
 
+-- ============================================================================
+-- 10. LIVE IN-APP UPDATE POPUP & ADMIN RELEASE MANAGER (ADDITIVE)
+-- ============================================================================
 
-
-
+ALTER TABLE public.yteem_settings
+    ADD COLUMN IF NOT EXISTS update_enabled boolean NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS latest_version_code integer NOT NULL DEFAULT 2,
+    ADD COLUMN IF NOT EXISTS latest_version_name text NOT NULL DEFAULT '2.0',
+    ADD COLUMN IF NOT EXISTS update_title text NOT NULL DEFAULT 'Naya Update Taiyar Hai!',
+    ADD COLUMN IF NOT EXISTS update_notes text NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS update_download_url text NOT NULL DEFAULT '';

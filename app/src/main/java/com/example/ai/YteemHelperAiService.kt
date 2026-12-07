@@ -1,5 +1,6 @@
 package com.example.ai
 
+import android.content.Context
 import android.util.Log
 import com.example.data.model.AppSettings
 import com.example.data.model.BossMeetingScheduler
@@ -16,6 +17,7 @@ import com.example.data.model.UserProfile
 import com.example.data.model.Wallet
 import com.example.data.model.WithdrawalRequest
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.GenerativeBackend
@@ -64,7 +66,9 @@ data class YteemHelperAiResult(
     val latencyMs: Long = 0L
 )
 
-class YteemHelperAiService {
+class YteemHelperAiService(
+    private val appContext: Context? = null
+) {
 
     companion object {
         private const val TAG = "YteemHelperAI"
@@ -184,8 +188,25 @@ class YteemHelperAiService {
         )
     }
 
-    private val primaryModel: GenerativeModel by lazy {
-        Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
+    @Volatile
+    private var cachedPrimaryModel: GenerativeModel? = null
+
+    @Volatile
+    private var cachedFallbackModel: GenerativeModel? = null
+
+    private fun resolveFirebaseApp(): FirebaseApp {
+        val ensured = appContext?.let { ensureFirebaseAndAppCheckReady(it) }
+        return ensured
+            ?: runCatching { FirebaseApp.getInstance() }.getOrNull()
+            ?: throw IllegalStateException(
+                "AI service is not configured in this build. Please reinstall the latest official Yteem APK."
+            )
+    }
+
+    private fun getPrimaryModel(): GenerativeModel {
+        cachedPrimaryModel?.let { return it }
+        val app = resolveFirebaseApp()
+        return Firebase.ai(app = app, backend = GenerativeBackend.googleAI()).generativeModel(
             modelName = PRIMARY_MODEL,
             systemInstruction = content { text(SYSTEM_PROMPT) },
             generationConfig = generationConfig {
@@ -197,11 +218,13 @@ class YteemHelperAiService {
                     thinkingLevel = ThinkingLevel.MINIMAL
                 }
             }
-        )
+        ).also { cachedPrimaryModel = it }
     }
 
-    private val fallbackModel: GenerativeModel by lazy {
-        Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
+    private fun getFallbackModel(): GenerativeModel {
+        cachedFallbackModel?.let { return it }
+        val app = resolveFirebaseApp()
+        return Firebase.ai(app = app, backend = GenerativeBackend.googleAI()).generativeModel(
             modelName = FALLBACK_MODEL,
             systemInstruction = content { text(SYSTEM_PROMPT) },
             generationConfig = generationConfig {
@@ -213,7 +236,7 @@ class YteemHelperAiService {
                     thinkingLevel = ThinkingLevel.LOW
                 }
             }
-        )
+        ).also { cachedFallbackModel = it }
     }
 
     suspend fun generateReply(
@@ -223,8 +246,8 @@ class YteemHelperAiService {
         val prompt = buildPrompt(userMessage, context)
         val started = System.currentTimeMillis()
         val (rawJson, modelName) = runWithFallback(
-            primary = { streamText(primaryModel, prompt) to PRIMARY_MODEL },
-            fallback = { streamText(fallbackModel, prompt) to FALLBACK_MODEL }
+            primary = { streamText(getPrimaryModel(), prompt) to PRIMARY_MODEL },
+            fallback = { streamText(getFallbackModel(), prompt) to FALLBACK_MODEL }
         )
         val latency = (System.currentTimeMillis() - started).coerceAtLeast(1L)
         return parseStructuredResponse(rawJson, modelName, latency)

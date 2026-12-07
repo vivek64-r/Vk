@@ -74,8 +74,10 @@ import com.example.data.model.BossRequestType
 import com.example.data.model.MeetingSlot
 import com.example.data.repository.ImageCompressionHelper
 import com.example.ui.components.BadgeTone
+import com.example.ui.components.ColorfulCircleIconBadge
 import com.example.ui.components.StatusPill
 import com.example.ui.components.formatTimestamp
+import com.example.ui.components.gradientFromAccent
 import com.example.ui.theme.BluePrimary
 import com.example.ui.theme.OrangeAccent
 import com.example.ui.theme.StatusError
@@ -150,11 +152,17 @@ private fun QuickBossChip(
             .clickable { onClick() }
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+            modifier = Modifier.padding(start = 6.dp, end = 11.dp, top = 5.dp, bottom = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(15.dp))
+            ColorfulCircleIconBadge(
+                icon = icon,
+                contentDescription = null,
+                gradientColors = gradientFromAccent(accent),
+                containerSize = 22.dp,
+                iconSize = 13.dp
+            )
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,

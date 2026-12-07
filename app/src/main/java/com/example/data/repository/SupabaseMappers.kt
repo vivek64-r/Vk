@@ -89,6 +89,12 @@ internal fun JSONObject.toAppSettings(): AppSettings = AppSettings(
         .ifEmpty { MessagePriorityCategory.DEFAULT_TRIGGER_CATEGORIES },
     followupDelayHours = optInt("followup_delay_hours", 24).coerceIn(1, 168),
     referralCommissionAmount = optLong("referral_commission_amount", 50L).coerceAtLeast(0L),
+    updateEnabled = optBoolean("update_enabled", false),
+    latestVersionCode = optInt("latest_version_code", 2).coerceAtLeast(1),
+    latestVersionName = optStr("latest_version_name", "2.0").ifBlank { "2.0" },
+    updateTitle = optStr("update_title", "Naya Update Taiyar Hai!").ifBlank { "Naya Update Taiyar Hai!" },
+    updateNotes = optStr("update_notes", ""),
+    updateDownloadUrl = optStr("update_download_url", ""),
     termsSummary = optStr("terms_summary", AppSettings().termsSummary),
     privacySummary = optStr("privacy_summary", AppSettings().privacySummary),
     updatedAt = optTs("updated_at")

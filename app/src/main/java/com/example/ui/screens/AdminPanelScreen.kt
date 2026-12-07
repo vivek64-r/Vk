@@ -154,9 +154,19 @@ import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material.icons.filled.SystemUpdate
+import com.example.BuildConfig
 import com.example.data.model.AdminPermission
 import com.example.data.model.AdminRbacPolicy
+import com.example.data.model.AppUpdateEvaluator
 import com.example.data.model.ControlCenterSection
+import com.example.ui.components.ColorfulCircleIconBadge
+import com.example.ui.components.ColorfulIconBadge
+import com.example.ui.components.ColorfulNavTabIcon
+import com.example.ui.components.InAppUpdateOverlayDialog
+import com.example.ui.components.YteemIconGradients
+import com.example.ui.theme.VipCyan
+import com.example.ui.theme.VipViolet
 import com.example.ui.viewmodel.AdminViewModel
 import com.example.ui.viewmodel.BossControlViewModel
 import com.example.ui.viewmodel.CommunityViewModel
@@ -166,12 +176,17 @@ import com.example.ui.viewmodel.WalletViewModel
 import com.example.ui.viewmodel.WorkViewModel
 import kotlinx.coroutines.launch
 
-private enum class AdminTab(val label: String, val icon: ImageVector) {
-    OVERVIEW("Home", Icons.Filled.Dashboard),
-    WORK("Tasks", Icons.Filled.TaskAlt),
-    NOTIFY("Notify", Icons.Filled.NotificationsActive),
-    PAYMENTS("Payouts", Icons.Filled.Payments),
-    USERS("Users", Icons.Filled.Groups)
+private enum class AdminTab(
+    val label: String,
+    val icon: ImageVector,
+    val accentColor: Color,
+    val gradientColors: List<Color>
+) {
+    OVERVIEW("Home", Icons.Filled.Dashboard, VipViolet, YteemIconGradients.TasksVioletGold),
+    WORK("Tasks", Icons.Filled.TaskAlt, VipCyan, YteemIconGradients.ChatCyanBlue),
+    NOTIFY("Notify", Icons.Filled.NotificationsActive, VipMagenta, YteemIconGradients.FeedMagentaSunset),
+    PAYMENTS("Payouts", Icons.Filled.Payments, StatusSuccess, YteemIconGradients.WalletEmeraldGold),
+    USERS("Users", Icons.Filled.Groups, VipGold, YteemIconGradients.GoldAmber)
 }
 
 @Composable
@@ -388,22 +403,41 @@ fun AdminPanelScreen(
                             selected = isSelected,
                             onClick = { navigateControlSection(section) },
                             icon = {
-                                Icon(
-                                    imageVector = when {
-                                        !allowed -> Icons.Filled.Lock
-                                        section == ControlCenterSection.BOSS_AI_ASSISTANT -> Icons.Filled.Mic
-                                        section == ControlCenterSection.IMPORTANT_ALERTS -> Icons.Filled.Warning
-                                        section == ControlCenterSection.SECURITY_CENTER -> Icons.Filled.Security
-                                        section == ControlCenterSection.REPORT_CENTER || section == ControlCenterSection.BUSINESS_ANALYTICS -> Icons.Filled.Assessment
-                                        section == ControlCenterSection.YTEAM_HELPER_CONTROL || section == ControlCenterSection.AI_MONITORING -> Icons.Filled.Psychology
-                                        section == ControlCenterSection.REMINDER_CENTER -> Icons.Filled.Notifications
-                                        section == ControlCenterSection.ADMIN_MANAGEMENT -> Icons.Filled.AdminPanelSettings
-                                        section == ControlCenterSection.PLATFORM_SETTINGS -> Icons.Filled.Settings
-                                        else -> Icons.Filled.Dashboard
-                                    },
-                                    contentDescription = section.title,
-                                    tint = if (!allowed) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary
-                                )
+                                if (!allowed) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Lock,
+                                        contentDescription = section.title,
+                                        tint = MaterialTheme.colorScheme.outline
+                                    )
+                                } else {
+                                    val (secIcon, secGradient) = when (section) {
+                                        ControlCenterSection.MAIN_DASHBOARD -> Icons.Filled.Dashboard to YteemIconGradients.TasksVioletGold
+                                        ControlCenterSection.BOSS_AI_ASSISTANT -> Icons.Filled.Mic to YteemIconGradients.GoldAmber
+                                        ControlCenterSection.REPORT_CENTER -> Icons.Filled.Assessment to YteemIconGradients.SkyRoyal
+                                        ControlCenterSection.BUSINESS_ANALYTICS -> Icons.Filled.Assessment to YteemIconGradients.CyanIndigo
+                                        ControlCenterSection.IMPORTANT_ALERTS -> Icons.Filled.Warning to YteemIconGradients.CrimsonRed
+                                        ControlCenterSection.REMINDER_CENTER -> Icons.Filled.Notifications to YteemIconGradients.VioletPink
+                                        ControlCenterSection.SECURITY_CENTER -> Icons.Filled.Security to YteemIconGradients.SunsetOrange
+                                        ControlCenterSection.YTEAM_HELPER_CONTROL -> Icons.Filled.Psychology to YteemIconGradients.FeedMagentaSunset
+                                        ControlCenterSection.AI_MONITORING -> Icons.Filled.AutoAwesome to YteemIconGradients.TealCyan
+                                        ControlCenterSection.USER_MANAGEMENT -> Icons.Filled.Groups to YteemIconGradients.GoldAmber
+                                        ControlCenterSection.TASK_MANAGEMENT -> Icons.Filled.TaskAlt to YteemIconGradients.ChatCyanBlue
+                                        ControlCenterSection.EARNINGS_PAYMENTS -> Icons.Filled.Payments to YteemIconGradients.WalletEmeraldGold
+                                        ControlCenterSection.NOTIFICATION_CENTER -> Icons.Filled.NotificationsActive to YteemIconGradients.RoseCoral
+                                        ControlCenterSection.BOSS_COMM_CENTER -> Icons.Filled.Forum to YteemIconGradients.SkyRoyal
+                                        ControlCenterSection.ADMIN_MANAGEMENT -> Icons.Filled.AdminPanelSettings to YteemIconGradients.EmeraldTeal
+                                        ControlCenterSection.PLATFORM_SETTINGS -> Icons.Filled.Settings to YteemIconGradients.WarningAmber
+                                        else -> Icons.Filled.Dashboard to YteemIconGradients.VioletPink
+                                    }
+                                    ColorfulIconBadge(
+                                        icon = secIcon,
+                                        contentDescription = section.title,
+                                        gradientColors = secGradient,
+                                        containerSize = 32.dp,
+                                        iconSize = 17.dp,
+                                        elevated = isSelected
+                                    )
+                                }
                             },
                             badge = {
                                 if (badgeCount > 0 && allowed) {
@@ -505,7 +539,13 @@ fun AdminPanelScreen(
                                 onClick = { navigateControlSection(ControlCenterSection.BOSS_AI_ASSISTANT) },
                                 modifier = Modifier.minimumInteractiveComponentSize().testTag("admin_boss_ai_button")
                             ) {
-                                Icon(Icons.Filled.AutoAwesome, contentDescription = "Boss AI Voice Assistant", tint = VipGoldBright)
+                                ColorfulCircleIconBadge(
+                                    icon = Icons.Filled.AutoAwesome,
+                                    contentDescription = "Boss AI Voice Assistant",
+                                    gradientColors = YteemIconGradients.GoldAmber,
+                                    containerSize = 34.dp,
+                                    iconSize = 18.dp
+                                )
                             }
                         }
                         IconButton(
@@ -524,7 +564,13 @@ fun AdminPanelScreen(
                                     }
                                 }
                             ) {
-                                Icon(Icons.Filled.AdminPanelSettings, contentDescription = "Boss Communication Center", tint = VipGoldBright)
+                                ColorfulCircleIconBadge(
+                                    icon = Icons.Filled.AdminPanelSettings,
+                                    contentDescription = "Boss Communication Center",
+                                    gradientColors = YteemIconGradients.VioletPink,
+                                    containerSize = 34.dp,
+                                    iconSize = 18.dp
+                                )
                             }
                         }
                         IconButton(
@@ -540,14 +586,26 @@ fun AdminPanelScreen(
                                     }
                                 }
                             ) {
-                                Icon(Icons.Filled.Forum, contentDescription = "Member Inbox", tint = Color.White)
+                                ColorfulCircleIconBadge(
+                                    icon = Icons.Filled.Forum,
+                                    contentDescription = "Member Inbox",
+                                    gradientColors = YteemIconGradients.ChatCyanBlue,
+                                    containerSize = 34.dp,
+                                    iconSize = 18.dp
+                                )
                             }
                         }
                         IconButton(
                             onClick = onLockOrLogout,
                             modifier = Modifier.minimumInteractiveComponentSize().testTag("admin_logout_button")
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Logout", tint = VipGoldBright)
+                            ColorfulCircleIconBadge(
+                                icon = Icons.AutoMirrored.Filled.Logout,
+                                contentDescription = "Logout",
+                                gradientColors = YteemIconGradients.CrimsonRed,
+                                containerSize = 34.dp,
+                                iconSize = 17.dp
+                            )
                         }
                     }
                     Box(
@@ -571,8 +629,9 @@ fun AdminPanelScreen(
                         AdminTab.USERS -> pendingMembersCount + openDeskCount
                         else -> 0
                     }
+                    val isSelected = activeControlOverlay == null && activeTab == tab
                     NavigationBarItem(
-                        selected = activeControlOverlay == null && activeTab == tab,
+                        selected = isSelected,
                         onClick = {
                             val reqPerm = when (tab) {
                                 AdminTab.OVERVIEW -> AdminPermission.VIEW_DASHBOARD
@@ -598,20 +657,29 @@ fun AdminPanelScreen(
                                     }
                                 }
                             ) {
-                                Icon(tab.icon, contentDescription = tab.label)
+                                ColorfulNavTabIcon(
+                                    selectedIcon = tab.icon,
+                                    unselectedIcon = tab.icon,
+                                    contentDescription = tab.label,
+                                    selected = isSelected,
+                                    gradientColors = tab.gradientColors,
+                                    accentColor = tab.accentColor
+                                )
                             }
                         },
                         label = {
                             Text(
                                 tab.label,
-                                fontWeight = if (activeControlOverlay == null && activeTab == tab) FontWeight.Bold else FontWeight.Medium,
+                                fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
                                 maxLines = 1
                             )
                         },
                         colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = MaterialTheme.colorScheme.primary,
-                            selectedTextColor = MaterialTheme.colorScheme.primary,
-                            indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                            selectedIconColor = Color.White,
+                            selectedTextColor = tab.accentColor,
+                            unselectedIconColor = tab.accentColor,
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            indicatorColor = Color.Transparent
                         ),
                         modifier = Modifier.testTag("admin_tab_${tab.name.lowercase()}")
                     )
@@ -1637,6 +1705,15 @@ private fun AdminSettingsAndAuditTab(
     var termsText by remember(settings.termsSummary) { mutableStateOf(settings.termsSummary) }
     var privacyText by remember(settings.privacySummary) { mutableStateOf(settings.privacySummary) }
 
+    var updateEnabled by remember(settings.updateEnabled) { mutableStateOf(settings.updateEnabled) }
+    var latestVersionCodeStr by remember(settings.latestVersionCode) { mutableStateOf(settings.latestVersionCode.toString()) }
+    var latestVersionName by remember(settings.latestVersionName) { mutableStateOf(settings.latestVersionName) }
+    var updateTitle by remember(settings.updateTitle) { mutableStateOf(settings.updateTitle) }
+    var updateNotes by remember(settings.updateNotes) { mutableStateOf(settings.updateNotes) }
+    var updateDownloadUrl by remember(settings.updateDownloadUrl) { mutableStateOf(settings.updateDownloadUrl) }
+    var releaseValidationError by remember { mutableStateOf<String?>(null) }
+    var showPreviewUpdateDialog by remember { mutableStateOf(false) }
+
     var newAdminId by remember(currentAdminIdentifier) { mutableStateOf(currentAdminIdentifier) }
     var newAdminPass by remember { mutableStateOf("") }
     var showAdminPass by remember { mutableStateOf(false) }
@@ -1750,6 +1827,172 @@ private fun AdminSettingsAndAuditTab(
 
         item {
             SectionCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(
+                            Icons.Filled.SystemUpdate,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Column {
+                            Text(
+                                "App Update & Release Manager",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                "Installed Build: v${BuildConfig.VERSION_NAME} (Code ${BuildConfig.VERSION_CODE})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    StatusPill(
+                        label = if (updateEnabled) "Live Push ON" else "Paused",
+                        tone = if (updateEnabled) BadgeTone.SUCCESS else BadgeTone.NEUTRAL
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Jab aap naya APK banakar yahan Version Code aur HTTPS link save karenge, purane app wale sabhi online users ko unki current screen par hi optional 'Update Now' popup dikhega.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
+                AdminSwitchRow("Enable Live 'Update Now' Popup", updateEnabled) {
+                    updateEnabled = it
+                    releaseValidationError = null
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = latestVersionCodeStr,
+                        onValueChange = { ch ->
+                            latestVersionCodeStr = ch.filter { it.isDigit() }.take(6)
+                            releaseValidationError = null
+                        },
+                        label = { Text("Latest Version Code") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("admin_update_version_code_input")
+                    )
+                    OutlinedTextField(
+                        value = latestVersionName,
+                        onValueChange = {
+                            latestVersionName = it.take(24)
+                            releaseValidationError = null
+                        },
+                        label = { Text("Version Name") },
+                        placeholder = { Text("2.0") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("admin_update_version_name_input")
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            val nextCode = (latestVersionCodeStr.toIntOrNull() ?: BuildConfig.VERSION_CODE) + 1
+                            latestVersionCodeStr = nextCode.toString()
+                            releaseValidationError = null
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Text("+1")
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = updateTitle,
+                    onValueChange = { updateTitle = it.take(120) },
+                    label = { Text("Popup Title") },
+                    placeholder = { Text("Naya Update Taiyar Hai!") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("admin_update_title_input")
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = updateNotes,
+                    onValueChange = { updateNotes = it.take(1500) },
+                    label = { Text("What's New (Release Notes)") },
+                    placeholder = { Text("• Fast AI replies\n• Naye features aur bug fixes") },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth().testTag("admin_update_notes_input")
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = updateDownloadUrl,
+                    onValueChange = {
+                        updateDownloadUrl = it.trim().take(600)
+                        releaseValidationError = null
+                    },
+                    label = { Text("Official APK Download Link (https://...)") },
+                    placeholder = { Text("https://your-site.com/yteem-v2.apk") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("admin_update_url_input")
+                )
+                if (!releaseValidationError.isNullOrBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        releaseValidationError ?: "",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { showPreviewUpdateDialog = true },
+                        modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("admin_update_preview_button")
+                    ) {
+                        Text("Preview Popup")
+                    }
+                    Button(
+                        onClick = {
+                            val parsedCode = latestVersionCodeStr.toIntOrNull()
+                            val validationErr = AppUpdateEvaluator.validateAdminReleaseConfig(
+                                updateEnabled = updateEnabled,
+                                versionCode = parsedCode,
+                                versionName = latestVersionName,
+                                downloadUrl = updateDownloadUrl
+                            )
+                            if (validationErr != null) {
+                                releaseValidationError = validationErr
+                            } else {
+                                releaseValidationError = null
+                                adminViewModel.saveGlobalSettings(
+                                    settings.copy(
+                                        updateEnabled = updateEnabled,
+                                        latestVersionCode = parsedCode ?: BuildConfig.VERSION_CODE,
+                                        latestVersionName = latestVersionName.trim().ifBlank { BuildConfig.VERSION_NAME },
+                                        updateTitle = updateTitle.trim().ifBlank { "Naya Update Taiyar Hai!" },
+                                        updateNotes = updateNotes.trim(),
+                                        updateDownloadUrl = updateDownloadUrl.trim()
+                                    ),
+                                    adminActor
+                                )
+                            }
+                        },
+                        modifier = Modifier.weight(1.3f).minimumInteractiveComponentSize().testTag("admin_update_publish_button")
+                    ) {
+                        Text(if (updateEnabled) "Publish Live Update" else "Save Release Info")
+                    }
+                }
+            }
+        }
+
+        item {
+            SectionCard {
                 Text("Global Platform Controls", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(value = appName, onValueChange = { appName = it }, label = { Text("App Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -1827,6 +2070,24 @@ private fun AdminSettingsAndAuditTab(
                 Text("${log.actorName} · ${formatTimestamp(log.createdAt)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+    }
+    if (showPreviewUpdateDialog) {
+        val previewSettings = settings.copy(
+            updateEnabled = true,
+            latestVersionCode = latestVersionCodeStr.toIntOrNull() ?: (BuildConfig.VERSION_CODE + 1),
+            latestVersionName = latestVersionName.trim().ifBlank { "${BuildConfig.VERSION_NAME}+" },
+            updateTitle = updateTitle.trim().ifBlank { "Naya Update Taiyar Hai!" },
+            updateNotes = updateNotes.trim(),
+            updateDownloadUrl = updateDownloadUrl.trim()
+        )
+        InAppUpdateOverlayDialog(
+            installedVersionName = BuildConfig.VERSION_NAME,
+            installedVersionCode = BuildConfig.VERSION_CODE,
+            settings = previewSettings,
+            isAdminPreview = true,
+            onFeedback = {},
+            onDismissLater = { showPreviewUpdateDialog = false }
+        )
     }
 }
 

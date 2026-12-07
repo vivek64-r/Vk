@@ -84,16 +84,20 @@ import com.example.data.model.WithdrawalRequest
 import com.example.data.model.WithdrawalStatus
 import com.example.data.repository.ImageCompressionHelper
 import com.example.ui.components.BadgeTone
+import com.example.ui.components.ColorfulIconBadge
 import com.example.ui.components.FullScreenImageDialog
 import com.example.ui.components.MemberAvatar
 import com.example.ui.components.MemberCodeBadge
 import com.example.ui.components.SectionCard
 import com.example.ui.components.StatusPill
 import com.example.ui.components.VipSegmentedTabs
+import com.example.ui.components.YteemIconGradients
 import com.example.ui.components.formatTimestamp
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.StatusError
+import com.example.ui.theme.StatusInfo
 import com.example.ui.theme.StatusSuccess
+import com.example.ui.theme.VipCyan
 import com.example.ui.theme.VipGold
 import com.example.ui.theme.VipGoldBright
 import com.example.ui.theme.VipMagenta
@@ -261,8 +265,14 @@ fun WalletProfileScreen(
                     item {
                         SectionCard {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Filled.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                Spacer(Modifier.width(8.dp))
+                                ColorfulIconBadge(
+                                    icon = Icons.Filled.Palette,
+                                    contentDescription = null,
+                                    gradientColors = YteemIconGradients.VioletPink,
+                                    containerSize = 34.dp,
+                                    iconSize = 18.dp
+                                )
+                                Spacer(Modifier.width(10.dp))
                                 Text("Theme", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             }
                             Spacer(Modifier.height(10.dp))
@@ -289,8 +299,14 @@ fun WalletProfileScreen(
                     item {
                         SectionCard {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Filled.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
-                                Spacer(Modifier.width(8.dp))
+                                ColorfulIconBadge(
+                                    icon = Icons.Filled.NotificationsActive,
+                                    contentDescription = null,
+                                    gradientColors = YteemIconGradients.GoldAmber,
+                                    containerSize = 34.dp,
+                                    iconSize = 18.dp
+                                )
+                                Spacer(Modifier.width(10.dp))
                                 Text("Notifications", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             }
                             Spacer(Modifier.height(6.dp))
@@ -322,9 +338,9 @@ fun WalletProfileScreen(
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.fillMaxWidth().testTag("open_support_center_button")
                             ) {
-                                Icon(Icons.Filled.SupportAgent, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Filled.SupportAgent, contentDescription = null, tint = VipCyan, modifier = Modifier.size(20.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text("Help & Support")
+                                Text("Help & Support", fontWeight = FontWeight.SemiBold)
                             }
                             Spacer(Modifier.height(10.dp))
                             Button(
@@ -395,8 +411,14 @@ private fun WalletHeroCard(wallet: Wallet) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.AccountBalanceWallet, contentDescription = null, tint = VipGoldBright)
-                        Spacer(Modifier.width(8.dp))
+                        ColorfulIconBadge(
+                            icon = Icons.Filled.AccountBalanceWallet,
+                            contentDescription = null,
+                            gradientColors = YteemIconGradients.GoldAmber,
+                            containerSize = 36.dp,
+                            iconSize = 19.dp
+                        )
+                        Spacer(Modifier.width(10.dp))
                         Text(
                             text = "Balance",
                             style = MaterialTheme.typography.titleMedium,
@@ -507,8 +529,14 @@ private fun WithdrawalFormCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Payments, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.width(8.dp))
+                ColorfulIconBadge(
+                    icon = Icons.Filled.Payments,
+                    contentDescription = null,
+                    gradientColors = YteemIconGradients.WalletEmeraldGold,
+                    containerSize = 34.dp,
+                    iconSize = 18.dp
+                )
+                Spacer(Modifier.width(10.dp))
                 Text("Withdraw", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             }
             Surface(
@@ -571,7 +599,7 @@ private fun WithdrawalFormCard(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
                                     )
                                 },
-                                leadingIcon = { Icon(Icons.Filled.QrCode2, contentDescription = null) },
+                                leadingIcon = { Icon(Icons.Filled.QrCode2, contentDescription = null, tint = VipViolet) },
                                 isError = upiError != null,
                                 supportingText = upiError?.let { msg -> { Text(msg) } },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
@@ -594,7 +622,7 @@ private fun WithdrawalFormCard(
                             value = accountHolder,
                             onValueChange = { accountHolder = it.take(80) },
                             label = { Text("Account Holder Name") },
-                            leadingIcon = { Icon(Icons.Filled.AccountBalance, contentDescription = null) },
+                            leadingIcon = { Icon(Icons.Filled.AccountBalance, contentDescription = null, tint = StatusInfo) },
                             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
@@ -770,17 +798,13 @@ private fun TransactionLedgerRow(tx: WalletTransaction) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = (if (isCredit) StatusSuccess else StatusError).copy(alpha = 0.12f)
-                ) {
-                    Icon(
-                        imageVector = if (isCredit) Icons.Filled.ArrowDownward else Icons.Filled.ArrowUpward,
-                        contentDescription = tx.direction,
-                        tint = if (isCredit) StatusSuccess else StatusError,
-                        modifier = Modifier.padding(8.dp).size(18.dp)
-                    )
-                }
+                ColorfulIconBadge(
+                    icon = if (isCredit) Icons.Filled.ArrowDownward else Icons.Filled.ArrowUpward,
+                    contentDescription = tx.direction,
+                    gradientColors = if (isCredit) YteemIconGradients.EmeraldTeal else YteemIconGradients.CrimsonRed,
+                    containerSize = 36.dp,
+                    iconSize = 18.dp
+                )
                 Spacer(Modifier.width(10.dp))
                 Column {
                     val categoryLabel = when (tx.reasonCategory) {

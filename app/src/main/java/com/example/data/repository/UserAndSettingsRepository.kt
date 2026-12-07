@@ -576,6 +576,12 @@ class UserAndSettingsRepository(
                 put("min_withdrawal_amount", settings.minWithdrawalAmount.coerceIn(1L, 100000L))
                 put("support_reply_target_hours", settings.supportReplyTargetHours.coerceIn(1L, 168L))
                 put("telegram_url", settings.telegramUrl.trim().ifBlank { "https://t.me/yteemofficial" }.take(300))
+                put("update_enabled", settings.updateEnabled)
+                put("latest_version_code", settings.latestVersionCode.coerceAtLeast(1))
+                put("latest_version_name", settings.latestVersionName.trim().ifBlank { "2.0" }.take(30))
+                put("update_title", settings.updateTitle.trim().ifBlank { "Naya Update Taiyar Hai!" }.take(120))
+                put("update_notes", settings.updateNotes.trim().take(1500))
+                put("update_download_url", settings.updateDownloadUrl.trim().take(600))
                 put("terms_summary", settings.termsSummary.take(4000))
                 put("privacy_summary", settings.privacySummary.take(4000))
                 put("updated_at", AppTimestamp.now().toIsoString())
@@ -591,9 +597,10 @@ class UserAndSettingsRepository(
                 put("action", "UPDATE_GLOBAL_SETTINGS")
                 put("target_type", "SETTINGS")
                 put("target_id", SETTINGS_DOC_ID)
-                put("details", "maintenance=${settings.maintenanceMode}, minWd=${settings.minWithdrawalAmount}, posting=${settings.allowPosting}")
+                put("details", "maintenance=${settings.maintenanceMode}, minWd=${settings.minWithdrawalAmount}, update=${settings.updateEnabled} v${settings.latestVersionName}(${settings.latestVersionCode})")
             }
         )
+        client.notifyDataChanged()
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e

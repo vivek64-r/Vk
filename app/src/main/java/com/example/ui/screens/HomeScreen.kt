@@ -94,6 +94,7 @@ import com.example.data.model.SocialPost
 import com.example.data.model.UserProfile
 import com.example.data.repository.ImageCompressionHelper
 import com.example.ui.components.BadgeTone
+import com.example.ui.components.ColorfulCircleIconBadge
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.EncodedOrRemoteImage
 import com.example.ui.components.FullScreenImageDialog
@@ -102,11 +103,18 @@ import com.example.ui.components.MemberCodeBadge
 import com.example.ui.components.SectionCard
 import com.example.ui.components.StatusPill
 import com.example.ui.components.VipSegmentedTabs
+import com.example.ui.components.YteemIconGradients
 import com.example.ui.components.formatRelativeTime
 import com.example.ui.theme.BluePrimary
 import com.example.ui.theme.OrangeAccent
+import com.example.ui.theme.StatusInfo
+import com.example.ui.theme.StatusSuccess
+import com.example.ui.theme.VipCyan
+import com.example.ui.theme.VipGold
 import com.example.ui.theme.VipGoldBright
 import com.example.ui.theme.VipMagenta
+import com.example.ui.theme.VipSunset
+import com.example.ui.theme.VipViolet
 import com.example.ui.viewmodel.HomeFeedViewModel
 import com.example.ui.viewmodel.UiState
 import kotlinx.coroutines.launch
@@ -321,6 +329,14 @@ fun HomeScreen(
                                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                                     )
                                 }
+                                Spacer(Modifier.width(8.dp))
+                                ColorfulCircleIconBadge(
+                                    icon = Icons.Filled.AddPhotoAlternate,
+                                    contentDescription = "Add post photo",
+                                    gradientColors = YteemIconGradients.FeedMagentaSunset,
+                                    containerSize = 36.dp,
+                                    iconSize = 19.dp
+                                )
                             }
                         }
                     }
@@ -557,31 +573,31 @@ private fun PostCard(
                     if (isAuthor) {
                         DropdownMenuItem(
                             text = { Text("Edit Post") },
-                            leadingIcon = { Icon(Icons.Filled.Edit, null) },
+                            leadingIcon = { Icon(Icons.Filled.Edit, null, tint = VipViolet) },
                             onClick = { menuExpanded = false; onEditClick() }
                         )
                     }
                     if (isAdminSession) {
                         DropdownMenuItem(
                             text = { Text(if (post.pinned) "Unpin Post" else "Pin Post") },
-                            leadingIcon = { Icon(Icons.Filled.PushPin, null) },
+                            leadingIcon = { Icon(Icons.Filled.PushPin, null, tint = VipGold) },
                             onClick = { menuExpanded = false; onPinClick() }
                         )
                     }
                     DropdownMenuItem(
                         text = { Text("Copy Post Link") },
-                        leadingIcon = { Icon(Icons.Filled.ContentCopy, null) },
+                        leadingIcon = { Icon(Icons.Filled.ContentCopy, null, tint = VipCyan) },
                         onClick = { menuExpanded = false; onCopyLinkClick() }
                     )
                     DropdownMenuItem(
                         text = { Text("Share Post") },
-                        leadingIcon = { Icon(Icons.Filled.Share, null) },
+                        leadingIcon = { Icon(Icons.Filled.Share, null, tint = StatusSuccess) },
                         onClick = { menuExpanded = false; onShareClick() }
                     )
                     if (!isAuthor) {
                         DropdownMenuItem(
                             text = { Text("Report Post") },
-                            leadingIcon = { Icon(Icons.Filled.Flag, null) },
+                            leadingIcon = { Icon(Icons.Filled.Flag, null, tint = VipSunset) },
                             onClick = { menuExpanded = false; onReportClick() }
                         )
                     }
@@ -640,19 +656,34 @@ private fun PostCard(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onLikeClick, modifier = Modifier.minimumInteractiveComponentSize()) {
-                    Icon(
-                        imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                        contentDescription = "Like post",
-                        tint = if (isLiked) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    if (isLiked) {
+                        ColorfulCircleIconBadge(
+                            icon = Icons.Filled.Favorite,
+                            contentDescription = "Like post",
+                            gradientColors = YteemIconGradients.RoseCoral,
+                            containerSize = 32.dp,
+                            iconSize = 17.dp
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.FavoriteBorder,
+                            contentDescription = "Like post",
+                            tint = VipMagenta
+                        )
+                    }
                 }
-                Text("${post.likeCount}", style = MaterialTheme.typography.labelLarge)
-                Spacer(Modifier.width(12.dp))
+                Text(
+                    "${post.likeCount}",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (isLiked) FontWeight.Bold else FontWeight.Medium,
+                    color = if (isLiked) VipMagenta else MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(Modifier.width(10.dp))
                 IconButton(onClick = onCommentClick, modifier = Modifier.minimumInteractiveComponentSize()) {
                     Icon(
                         imageVector = Icons.Outlined.ChatBubbleOutline,
                         contentDescription = "Comments",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = StatusInfo
                     )
                 }
                 Text("${post.commentCount}", style = MaterialTheme.typography.labelLarge)
@@ -660,14 +691,24 @@ private fun PostCard(
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onShareClick, modifier = Modifier.minimumInteractiveComponentSize()) {
-                    Icon(Icons.Filled.Share, contentDescription = "Share post", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(Icons.Filled.Share, contentDescription = "Share post", tint = StatusSuccess)
                 }
                 IconButton(onClick = onBookmarkClick, modifier = Modifier.minimumInteractiveComponentSize()) {
-                    Icon(
-                        imageVector = if (isSaved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
-                        contentDescription = "Bookmark post",
-                        tint = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    if (isSaved) {
+                        ColorfulCircleIconBadge(
+                            icon = Icons.Filled.Bookmark,
+                            contentDescription = "Bookmark post",
+                            gradientColors = YteemIconGradients.GoldAmber,
+                            containerSize = 32.dp,
+                            iconSize = 17.dp
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.BookmarkBorder,
+                            contentDescription = "Bookmark post",
+                            tint = VipGold
+                        )
+                    }
                 }
             }
         }

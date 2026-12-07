@@ -119,10 +119,60 @@ data class AppSettings(
     val alertEnabledCategories: List<String> = MessagePriorityCategory.DEFAULT_TRIGGER_CATEGORIES,
     val followupDelayHours: Int = 24,
     val referralCommissionAmount: Long = 50L,
+    val updateEnabled: Boolean = false,
+    val latestVersionCode: Int = 2,
+    val latestVersionName: String = "2.0",
+    val updateTitle: String = "Naya Update Taiyar Hai!",
+    val updateNotes: String = "",
+    val updateDownloadUrl: String = "",
     val termsSummary: String = "All community posts, tasks, creator records, and payouts follow yteem moderation and verification rules.",
     val privacySummary: String = "Your private profile, login credentials, direct support messages, wallet balance, and work history are strictly isolated.",
     val updatedAt: AppTimestamp? = null
 )
+
+object AppUpdateEvaluator {
+    private val HTTPS_URL_REGEX = Regex("^https://[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}(?:/[^\\s]*)?$")
+
+    fun isValidHttpsUrl(url: String): Boolean {
+        val clean = url.trim()
+        return clean.length <= 600 && HTTPS_URL_REGEX.matches(clean)
+    }
+
+    fun shouldShowUpdatePopup(
+        installedVersionCode: Int,
+        settings: AppSettings,
+        dismissedVersionCodeInSession: Int?
+    ): Boolean {
+        if (!settings.updateEnabled) return false
+        if (settings.latestVersionCode <= installedVersionCode) return false
+        if (!isValidHttpsUrl(settings.updateDownloadUrl)) return false
+        if (dismissedVersionCodeInSession != null && dismissedVersionCodeInSession >= settings.latestVersionCode) {
+            return false
+        }
+        return true
+    }
+
+    fun validateAdminReleaseConfig(
+        updateEnabled: Boolean,
+        versionCode: Int?,
+        versionName: String,
+        downloadUrl: String
+    ): String? {
+        if (versionCode == null || versionCode < 1) {
+            return "Valid version code (1 ya usse zyada) darj karein."
+        }
+        if (versionName.trim().isEmpty()) {
+            return "Version name (jaise 2.0) zaroori hai."
+        }
+        if (updateEnabled && !isValidHttpsUrl(downloadUrl)) {
+            return "Live update ON karne ke liye valid https:// download link zaroori hai."
+        }
+        if (downloadUrl.isNotBlank() && !isValidHttpsUrl(downloadUrl)) {
+            return "Download URL sirf valid https:// link hona chahiye."
+        }
+        return null
+    }
+}
 
 @Keep
 data class UserProfile(

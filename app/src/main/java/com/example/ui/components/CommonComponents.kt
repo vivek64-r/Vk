@@ -283,17 +283,13 @@ fun MetricTile(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = accent.copy(alpha = 0.12f)
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = title,
-                        tint = accent,
-                        modifier = Modifier.padding(8.dp).size(19.dp)
-                    )
-                }
+                ColorfulIconBadge(
+                    icon = icon,
+                    contentDescription = title,
+                    gradientColors = gradientFromAccent(accent),
+                    containerSize = 38.dp,
+                    iconSize = 20.dp
+                )
             }
             Spacer(Modifier.height(12.dp))
             Text(
@@ -326,19 +322,24 @@ fun EmptyStateView(
         modifier = modifier.fillMaxWidth().padding(32.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
-            modifier = Modifier.size(64.dp)
+        Box(
+            modifier = Modifier
+                .size(72.dp)
+                .clip(CircleShape)
+                .background(
+                    Brush.linearGradient(
+                        YteemIconGradients.VioletPink.map { it.copy(alpha = 0.16f) }
+                    )
+                ),
+            contentAlignment = Alignment.Center
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = title,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(30.dp)
-                )
-            }
+            ColorfulCircleIconBadge(
+                icon = icon,
+                contentDescription = title,
+                gradientColors = YteemIconGradients.VioletPink,
+                containerSize = 52.dp,
+                iconSize = 26.dp
+            )
         }
         Spacer(Modifier.height(14.dp))
         Text(
@@ -443,24 +444,13 @@ fun YutustoreTopBar(
                             .minimumInteractiveComponentSize()
                             .testTag("create_post_button")
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    Brush.linearGradient(
-                                        listOf(com.example.ui.theme.VipMagenta, com.example.ui.theme.VipSunset)
-                                    )
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Add,
-                                contentDescription = "Create New Post",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+                        ColorfulCircleIconBadge(
+                            icon = Icons.Filled.Add,
+                            contentDescription = "Create New Post",
+                            gradientColors = YteemIconGradients.FeedMagentaSunset,
+                            containerSize = 36.dp,
+                            iconSize = 20.dp
+                        )
                     }
                 }
 
@@ -480,10 +470,12 @@ fun YutustoreTopBar(
                             }
                         }
                     ) {
-                        Icon(
-                            Icons.Filled.Notifications,
+                        ColorfulCircleIconBadge(
+                            icon = Icons.Filled.Notifications,
                             contentDescription = "Notifications",
-                            tint = MaterialTheme.colorScheme.onSurface
+                            gradientColors = YteemIconGradients.GoldAmber,
+                            containerSize = 36.dp,
+                            iconSize = 19.dp
                         )
                     }
                 }

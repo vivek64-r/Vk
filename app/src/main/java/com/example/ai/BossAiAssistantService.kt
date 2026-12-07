@@ -1,5 +1,6 @@
 package com.example.ai
 
+import android.content.Context
 import android.util.Log
 import com.example.data.model.AdminRoleType
 import com.example.data.model.AppSettings
@@ -16,6 +17,7 @@ import com.example.data.model.UserProfile
 import com.example.data.model.Wallet
 import com.example.data.model.WithdrawalRequest
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.GenerativeBackend
@@ -58,7 +60,9 @@ data class BossBusinessSnapshot(
  * Powers Smart Reply Suggestions (F7), Reminder NLP (F5), Daily Executive Summary (F1),
  * Boss Voice Commands (F11), and AI Action Manager (F12) via Firebase AI Logic.
  */
-class BossAiAssistantService {
+class BossAiAssistantService(
+    private val appContext: Context? = null
+) {
 
     companion object {
         private const val TAG = "BossAiAssistant"
@@ -126,12 +130,24 @@ class BossAiAssistantService {
         )
     }
 
+    private fun resolveFirebaseApp(): FirebaseApp {
+        val ensured = appContext?.let { ensureFirebaseAndAppCheckReady(it) }
+        return ensured
+            ?: runCatching { FirebaseApp.getInstance() }.getOrNull()
+            ?: throw IllegalStateException(
+                "Boss AI service is not configured in this build. Please reinstall the latest official Yteem APK."
+            )
+    }
+
     private fun buildModel(
         modelName: String,
         systemText: String,
         schema: Schema,
         isPrimary: Boolean
-    ): GenerativeModel = Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
+    ): GenerativeModel = Firebase.ai(
+        app = resolveFirebaseApp(),
+        backend = GenerativeBackend.googleAI()
+    ).generativeModel(
         modelName = modelName,
         systemInstruction = content { text(systemText) },
         generationConfig = generationConfig {

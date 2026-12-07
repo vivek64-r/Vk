@@ -70,11 +70,13 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.model.AppSettings
+import com.example.data.model.AppUpdateEvaluator
 import com.example.data.model.MemberStatus
 import com.example.data.model.UserProfile
 import com.example.data.repository.SupabaseSession
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.GlobalSearchSheet
+import com.example.ui.components.InAppUpdateOverlayDialog
 import com.example.ui.components.YutustoreTopBar
 import com.example.ui.screens.AdminPanelScreen
 import com.example.ui.screens.AuthScreen
@@ -106,10 +108,13 @@ import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.RocketLaunch
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import com.example.ai.configureAppCheck
 import com.example.notifications.BroadcastNotificationManager
+import com.example.ui.components.ColorfulNavTabIcon
+import com.example.ui.components.YteemIconGradients
 import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.VipCyan
 import com.example.ui.theme.VipMagenta
@@ -122,14 +127,15 @@ private data class MainTabItem(
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector,
     val accentColor: Color,
+    val gradientColors: List<Color>,
     val testTag: String
 )
 
 private val MAIN_TABS = listOf(
-    MainTabItem(0, "Tasks", Icons.Filled.RocketLaunch, Icons.Outlined.RocketLaunch, VipViolet, "nav_work"),
-    MainTabItem(1, "Feed", Icons.Filled.Explore, Icons.Outlined.Explore, VipMagenta, "nav_home"),
-    MainTabItem(2, "Chat", Icons.Filled.Forum, Icons.Outlined.Forum, VipCyan, "nav_community"),
-    MainTabItem(3, "Wallet", Icons.Filled.AccountBalanceWallet, Icons.Outlined.AccountBalanceWallet, StatusSuccess, "nav_wallet")
+    MainTabItem(0, "Tasks", Icons.Filled.RocketLaunch, Icons.Outlined.RocketLaunch, VipViolet, YteemIconGradients.TasksVioletGold, "nav_work"),
+    MainTabItem(1, "Feed", Icons.Filled.Explore, Icons.Outlined.Explore, VipMagenta, YteemIconGradients.FeedMagentaSunset, "nav_home"),
+    MainTabItem(2, "Chat", Icons.Filled.Forum, Icons.Outlined.Forum, VipCyan, YteemIconGradients.ChatCyanBlue, "nav_community"),
+    MainTabItem(3, "Wallet", Icons.Filled.AccountBalanceWallet, Icons.Outlined.AccountBalanceWallet, StatusSuccess, YteemIconGradients.WalletEmeraldGold, "nav_wallet")
 )
 
 class MainActivity : ComponentActivity() {
@@ -429,6 +435,7 @@ private fun ActiveWorkspaceShell(
     var showSearchSheet by remember { mutableStateOf(false) }
     var showSupportSheet by remember { mutableStateOf(false) }
     var chatTargetMemberUid by remember { mutableStateOf<String?>(null) }
+    var dismissedUpdateVersionCode by rememberSaveable { mutableStateOf<Int?>(null) }
 
     val allMembersState by adminViewModel.allMembers.collectAsStateWithLifecycle()
     val allMembers = (allMembersState as? UiState.Success)?.data ?: emptyList()
@@ -614,11 +621,11 @@ private fun ActiveWorkspaceShell(
                                         selected = selected,
                                         onClick = { selectedTab = tab.index },
                                         colors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = tab.accentColor,
+                                            selectedIconColor = Color.White,
                                             selectedTextColor = tab.accentColor,
-                                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            unselectedIconColor = tab.accentColor,
                                             unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            indicatorColor = tab.accentColor.copy(alpha = 0.14f)
+                                            indicatorColor = Color.Transparent
                                         ),
                                         icon = {
                                             if (tab.index == 2 && unreadMessagesCount > 0) {
@@ -629,22 +636,30 @@ private fun ActiveWorkspaceShell(
                                                         }
                                                     }
                                                 ) {
-                                                    Icon(
-                                                        if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                                        contentDescription = tab.label
+                                                    ColorfulNavTabIcon(
+                                                        selectedIcon = tab.selectedIcon,
+                                                        unselectedIcon = tab.unselectedIcon,
+                                                        contentDescription = tab.label,
+                                                        selected = selected,
+                                                        gradientColors = tab.gradientColors,
+                                                        accentColor = tab.accentColor
                                                     )
                                                 }
                                             } else {
-                                                Icon(
-                                                    if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                                    contentDescription = tab.label
+                                                ColorfulNavTabIcon(
+                                                    selectedIcon = tab.selectedIcon,
+                                                    unselectedIcon = tab.unselectedIcon,
+                                                    contentDescription = tab.label,
+                                                    selected = selected,
+                                                    gradientColors = tab.gradientColors,
+                                                    accentColor = tab.accentColor
                                                 )
                                             }
                                         },
                                         label = {
                                             Text(
                                                 tab.label,
-                                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium
+                                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold
                                             )
                                         },
                                         modifier = Modifier.testTag(tab.testTag)
@@ -666,28 +681,48 @@ private fun ActiveWorkspaceShell(
                                 NavigationRailItem(
                                     selected = selected,
                                     onClick = { selectedTab = tab.index },
+                                    colors = NavigationRailItemDefaults.colors(
+                                        selectedIconColor = Color.White,
+                                        selectedTextColor = tab.accentColor,
+                                        unselectedIconColor = tab.accentColor,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        indicatorColor = Color.Transparent
+                                    ),
                                     icon = {
                                         if (tab.index == 2 && unreadMessagesCount > 0) {
                                             BadgedBox(
                                                 badge = {
-                                                    Badge(containerColor = MaterialTheme.colorScheme.secondary) {
+                                                    Badge(containerColor = VipMagenta) {
                                                         Text("$unreadMessagesCount", color = Color.White)
                                                     }
                                                 }
                                             ) {
-                                                Icon(
-                                                    if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                                    contentDescription = tab.label
+                                                ColorfulNavTabIcon(
+                                                    selectedIcon = tab.selectedIcon,
+                                                    unselectedIcon = tab.unselectedIcon,
+                                                    contentDescription = tab.label,
+                                                    selected = selected,
+                                                    gradientColors = tab.gradientColors,
+                                                    accentColor = tab.accentColor
                                                 )
                                             }
                                         } else {
-                                            Icon(
-                                                if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                                contentDescription = tab.label
+                                            ColorfulNavTabIcon(
+                                                selectedIcon = tab.selectedIcon,
+                                                unselectedIcon = tab.unselectedIcon,
+                                                contentDescription = tab.label,
+                                                selected = selected,
+                                                gradientColors = tab.gradientColors,
+                                                accentColor = tab.accentColor
                                             )
                                         }
                                     },
-                                    label = { Text(tab.label) },
+                                    label = {
+                                        Text(
+                                            tab.label,
+                                            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold
+                                        )
+                                    },
                                     modifier = Modifier.testTag(tab.testTag)
                                 )
                             }
@@ -784,6 +819,23 @@ private fun ActiveWorkspaceShell(
                 sessionViewModel.reopenOrRateTicket(id, st, rating)
             },
             onDismiss = { showSupportSheet = false }
+        )
+    }
+
+    // Live + App-launch optional In-App Update popup directly over the user's current screen
+    val showLiveUpdatePopup = !isAdminSession && AppUpdateEvaluator.shouldShowUpdatePopup(
+        installedVersionCode = BuildConfig.VERSION_CODE,
+        settings = settings,
+        dismissedVersionCodeInSession = dismissedUpdateVersionCode
+    )
+    if (showLiveUpdatePopup) {
+        InAppUpdateOverlayDialog(
+            installedVersionName = BuildConfig.VERSION_NAME,
+            installedVersionCode = BuildConfig.VERSION_CODE,
+            settings = settings,
+            isAdminPreview = false,
+            onFeedback = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+            onDismissLater = { dismissedUpdateVersionCode = settings.latestVersionCode }
         )
     }
 }
