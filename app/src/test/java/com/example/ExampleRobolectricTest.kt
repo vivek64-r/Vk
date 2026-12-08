@@ -65,8 +65,8 @@ class ExampleRobolectricTest {
       GeminiDirectRestClient.buildEndpointUrl("gemini-2.5-flash", "AQ.Ab8RN6TestFakeVertexExpressKey123456")
     )
     assertEquals(
-      listOf("gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash", "gemini-3.5-flash-lite"),
-      GeminiDirectRestClient.resolveCandidateModels("gemini-3.5-flash-lite", "AQ.Ab8RN6TestFakeVertexExpressKey123456")
+      listOf("gemini-4-hydrogen", "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"),
+      GeminiDirectRestClient.resolveCandidateModels("gemini-4-hydrogen", "AQ.Ab8RN6TestFakeVertexExpressKey123456")
     )
 
     GeminiDirectRestClient.updateRuntimeApiKey("AQ.Ab8RN6RuntimeAdminKeyValue123456789")

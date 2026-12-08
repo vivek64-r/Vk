@@ -73,11 +73,9 @@ class YteemHelperAiService(
 
     companion object {
         private const val TAG = "YteemHelperAI"
-        private const val PRIMARY_MODEL = "gemini-3.5-flash-lite"
-        private const val FALLBACK_MODEL = "gemini-4-hydrogen"
-        private const val REST_PRIMARY_MODEL = "gemini-2.5-flash-lite"
-        private const val REST_FALLBACK_MODEL = "gemini-2.5-flash"
-        private const val PRIMARY_TIMEOUT_MS = 22_000L
+        private const val PRIMARY_MODEL = "gemini-4-hydrogen"
+        private const val FALLBACK_MODEL = "gemini-3.5-flash-lite"
+        private const val PRIMARY_TIMEOUT_MS = 25_000L
         private const val FALLBACK_TIMEOUT_MS = 35_000L
 
         private val SYSTEM_PROMPT = """
@@ -298,7 +296,7 @@ class YteemHelperAiService(
                 responseMimeType = "application/json"
                 responseSchema = RESPONSE_SCHEMA
                 thinkingConfig = thinkingConfig {
-                    thinkingLevel = ThinkingLevel.MINIMAL
+                    thinkingLevel = ThinkingLevel.LOW
                 }
             }
         ).also { cachedPrimaryModel = it }
@@ -316,7 +314,7 @@ class YteemHelperAiService(
                 responseMimeType = "application/json"
                 responseSchema = RESPONSE_SCHEMA
                 thinkingConfig = thinkingConfig {
-                    thinkingLevel = ThinkingLevel.LOW
+                    thinkingLevel = ThinkingLevel.MINIMAL
                 }
             }
         ).also { cachedFallbackModel = it }
@@ -335,32 +333,18 @@ class YteemHelperAiService(
         val started = System.currentTimeMillis()
         val (rawJson, modelName) = if (GeminiDirectRestClient.isConfigured()) {
             try {
-                runWithFallback(
-                    primary = {
-                        GeminiDirectRestClient.generateStructuredJson(
-                            modelName = REST_PRIMARY_MODEL,
-                            systemPrompt = SYSTEM_PROMPT,
-                            userPrompt = prompt,
-                            temperature = 0.45f,
-                            maxOutputTokens = 2048,
-                            responseSchema = REST_RESPONSE_SCHEMA,
-                            thinkingLevel = "MINIMAL",
-                            timeoutMs = 18_000L
-                        ) to "$REST_PRIMARY_MODEL (API Key)"
-                    },
-                    fallback = {
-                        GeminiDirectRestClient.generateStructuredJson(
-                            modelName = REST_FALLBACK_MODEL,
-                            systemPrompt = SYSTEM_PROMPT,
-                            userPrompt = prompt,
-                            temperature = 0.45f,
-                            maxOutputTokens = 2048,
-                            responseSchema = REST_RESPONSE_SCHEMA,
-                            thinkingLevel = "MINIMAL",
-                            timeoutMs = 28_000L
-                        ) to "$REST_FALLBACK_MODEL (API Key)"
-                    }
-                )
+                withTimeout(PRIMARY_TIMEOUT_MS) {
+                    GeminiDirectRestClient.generateStructuredJson(
+                        modelName = PRIMARY_MODEL,
+                        systemPrompt = SYSTEM_PROMPT,
+                        userPrompt = prompt,
+                        temperature = 0.45f,
+                        maxOutputTokens = 4096,
+                        responseSchema = REST_RESPONSE_SCHEMA,
+                        thinkingLevel = "LOW",
+                        timeoutMs = 15_000L
+                    ) to "$PRIMARY_MODEL (API Key)"
+                }
             } catch (restError: CancellationException) {
                 throw restError
             } catch (restError: Exception) {

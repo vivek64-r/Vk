@@ -163,13 +163,9 @@ object GeminiDirectRestClient {
     internal fun resolveCandidateModels(requestedModel: String, apiKey: String): List<String> {
         val req = requestedModel.trim()
         val ordered = if (isVertexExpressKey(apiKey)) {
-            if (req == "gemini-2.5-flash") {
-                listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash")
-            } else {
-                listOf("gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash", req)
-            }
+            listOf(req, "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash")
         } else {
-            listOf(req, "gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash")
+            listOf(req, "gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash")
         }
         return ordered.filter { it.isNotBlank() }.distinct()
     }

@@ -66,10 +66,10 @@ class BossAiAssistantService(
 
     companion object {
         private const val TAG = "BossAiAssistant"
-        private const val PRIMARY_MODEL = "gemini-3.5-flash-lite"
-        private const val FALLBACK_MODEL = "gemini-4-hydrogen"
-        private const val PRIMARY_TIMEOUT_MS = 12_000L
-        private const val FALLBACK_TIMEOUT_MS = 24_000L
+        private const val PRIMARY_MODEL = "gemini-4-hydrogen"
+        private const val FALLBACK_MODEL = "gemini-3.5-flash-lite"
+        private const val PRIMARY_TIMEOUT_MS = 25_000L
+        private const val FALLBACK_TIMEOUT_MS = 35_000L
 
         private val SMART_REPLY_SCHEMA = Schema.obj(
             properties = mapOf(
@@ -229,11 +229,11 @@ Rules:
         systemInstruction = content { text(systemText) },
         generationConfig = generationConfig {
             temperature = 0.35f
-            maxOutputTokens = if (isPrimary) 2048 else 4096
+            maxOutputTokens = 4096
             responseMimeType = "application/json"
             responseSchema = schema
             thinkingConfig = thinkingConfig {
-                thinkingLevel = if (isPrimary) ThinkingLevel.MINIMAL else ThinkingLevel.LOW
+                thinkingLevel = if (isPrimary) ThinkingLevel.LOW else ThinkingLevel.MINIMAL
             }
         }
     )
@@ -266,6 +266,11 @@ Rules:
         buildModel(FALLBACK_MODEL, BOSS_COMMAND_SYSTEM, BOSS_COMMAND_SCHEMA, false)
     }
 
+    private fun hasFirebaseAppAvailable(): Boolean {
+        val ensured = appContext?.let { ensureFirebaseAndAppCheckReady(it) }
+        return ensured != null || runCatching { FirebaseApp.getInstance() }.getOrNull() != null
+    }
+
     private suspend fun executeStructuredPrompt(
         systemPrompt: String,
         userPrompt: String,
@@ -274,32 +279,38 @@ Rules:
         firebaseFallback: () -> GenerativeModel
     ): Pair<String, String> {
         return if (GeminiDirectRestClient.isConfigured()) {
-            runWithFallback(
-                primary = {
+            try {
+                withTimeout(PRIMARY_TIMEOUT_MS) {
                     GeminiDirectRestClient.generateStructuredJson(
                         modelName = PRIMARY_MODEL,
-                        systemPrompt = systemPrompt,
-                        userPrompt = userPrompt,
-                        temperature = 0.35f,
-                        maxOutputTokens = 2048,
-                        responseSchema = restSchema,
-                        thinkingLevel = "MINIMAL",
-                        timeoutMs = PRIMARY_TIMEOUT_MS
-                    ) to "$PRIMARY_MODEL (API Key)"
-                },
-                fallback = {
-                    GeminiDirectRestClient.generateStructuredJson(
-                        modelName = FALLBACK_MODEL,
                         systemPrompt = systemPrompt,
                         userPrompt = userPrompt,
                         temperature = 0.35f,
                         maxOutputTokens = 4096,
                         responseSchema = restSchema,
                         thinkingLevel = "LOW",
-                        timeoutMs = FALLBACK_TIMEOUT_MS
-                    ) to "$FALLBACK_MODEL (API Key)"
+                        timeoutMs = 15_000L
+                    ) to "$PRIMARY_MODEL (API Key)"
                 }
-            )
+            } catch (restError: CancellationException) {
+                throw restError
+            } catch (restError: Exception) {
+                Log.w(TAG, "Direct REST Boss AI failed (${restError.message}); checking Firebase AI fallback")
+                if (hasFirebaseAppAvailable()) {
+                    try {
+                        runWithFallback(
+                            primary = { streamText(firebasePrimary(), userPrompt) to PRIMARY_MODEL },
+                            fallback = { streamText(firebaseFallback(), userPrompt) to FALLBACK_MODEL }
+                        )
+                    } catch (fbError: CancellationException) {
+                        throw fbError
+                    } catch (fbError: Exception) {
+                        throw restError
+                    }
+                } else {
+                    throw restError
+                }
+            }
         } else {
             runWithFallback(
                 primary = { streamText(firebasePrimary(), userPrompt) to PRIMARY_MODEL },
