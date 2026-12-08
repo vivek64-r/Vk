@@ -333,7 +333,7 @@ class YteemHelperAiService(
         val started = System.currentTimeMillis()
         val (rawJson, modelName) = if (GeminiDirectRestClient.isConfigured()) {
             try {
-                withTimeout(PRIMARY_TIMEOUT_MS) {
+                withTimeout(38_000L) {
                     GeminiDirectRestClient.generateStructuredJson(
                         modelName = PRIMARY_MODEL,
                         systemPrompt = SYSTEM_PROMPT,
@@ -342,7 +342,7 @@ class YteemHelperAiService(
                         maxOutputTokens = 4096,
                         responseSchema = REST_RESPONSE_SCHEMA,
                         thinkingLevel = "LOW",
-                        timeoutMs = 15_000L
+                        timeoutMs = 14_000L
                     ) to "$PRIMARY_MODEL (API Key)"
                 }
             } catch (restError: CancellationException) {

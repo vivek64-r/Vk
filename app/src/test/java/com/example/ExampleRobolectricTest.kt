@@ -65,9 +65,28 @@ class ExampleRobolectricTest {
       GeminiDirectRestClient.buildEndpointUrl("gemini-2.5-flash", "AQ.Ab8RN6TestFakeVertexExpressKey123456")
     )
     assertEquals(
-      listOf("gemini-4-hydrogen", "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"),
+      listOf("gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-flash-lite"),
       GeminiDirectRestClient.resolveCandidateModels("gemini-4-hydrogen", "AQ.Ab8RN6TestFakeVertexExpressKey123456")
     )
+    assertFalse(
+      GeminiDirectRestClient.resolveCandidateModels("gemini-4-hydrogen", "AIzaSyTestFakeKeyValue1234567890")
+        .contains("gemini-2.0-flash")
+    )
+
+    val discovered = GeminiDirectRestClient.parseAndRankDiscoveredModels(
+      """
+      {
+        "models": [
+          { "name": "models/gemini-2.0-flash", "supportedGenerationMethods": ["generateContent"] },
+          { "name": "models/text-embedding-004", "supportedGenerationMethods": ["embedContent"] },
+          { "name": "models/gemini-2.5-flash", "supportedGenerationMethods": ["generateContent"] },
+          { "name": "models/gemini-3.8-flash", "supportedGenerationMethods": ["generateContent"] },
+          { "name": "models/gemini-4-hydrogen", "supportedGenerationMethods": ["generateContent"] }
+        ]
+      }
+      """.trimIndent()
+    )
+    assertEquals(listOf("gemini-4-hydrogen", "gemini-3.8-flash", "gemini-2.5-flash"), discovered)
 
     GeminiDirectRestClient.updateRuntimeApiKey("AQ.Ab8RN6RuntimeAdminKeyValue123456789")
     assertEquals("AQ.Ab8RN6RuntimeAdminKeyValue123456789", GeminiDirectRestClient.resolvedApiKey())

@@ -10,6 +10,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
 
 class GeminiHttpException(
     val httpCode: Int,
@@ -66,9 +67,12 @@ object GeminiJsonSchema {
 }
 
 /**
- * Direct Gemini REST API client powered by [BuildConfig.GEMINI_API_KEY] (configured via
- * AI Studio Secrets panel -> `.env`). Enables AI chat and Boss AI Assistant to work reliably
- * in standalone downloaded APKs even when Firebase `google-services.json` is not bundled.
+ * Direct Gemini REST API client powered by Admin-saved API key or [BuildConfig.GEMINI_API_KEY].
+ * Features:
+ * - Supports both Gemini Developer API (`AIza*`) and Vertex AI Express Mode (`AQ.*`) keys.
+ * - Uses active Gemini 4 / Gemini 3.8 / Gemini 3.5 / Gemini 2.5 models (zero retired 2.0 models).
+ * - Automatically caches the last working model per key for instant ~1s subsequent chat replies.
+ * - Live self-healing model discovery via `GET /v1beta/models` if static candidate IDs return 404.
  */
 object GeminiDirectRestClient {
 
@@ -78,8 +82,17 @@ object GeminiDirectRestClient {
     @Volatile
     private var runtimeApiKey: String = ""
 
+    private val lastWorkingModelByKey = ConcurrentHashMap<Int, String>()
+    private val discoveredModelsByKey = ConcurrentHashMap<Int, Pair<Long, List<String>>>()
+    private const val DISCOVERY_CACHE_TTL_MS = 30 * 60_000L
+
     fun updateRuntimeApiKey(key: String?) {
-        runtimeApiKey = key?.trim().orEmpty()
+        val clean = key?.trim().orEmpty()
+        if (clean != runtimeApiKey) {
+            runtimeApiKey = clean
+            lastWorkingModelByKey.clear()
+            discoveredModelsByKey.clear()
+        }
     }
 
     fun currentRuntimeApiKey(): String = runtimeApiKey
@@ -138,20 +151,22 @@ object GeminiDirectRestClient {
         }
         runCatching {
             val response = generateStructuredJson(
-                modelName = "gemini-2.5-flash",
+                modelName = "gemini-4-hydrogen",
                 systemPrompt = "Reply with JSON {\"status\":\"OK\"}.",
                 userPrompt = "ping",
                 temperature = 0.0f,
-                maxOutputTokens = 64,
+                maxOutputTokens = 128,
                 responseSchema = GeminiJsonSchema.obj(
                     properties = mapOf("status" to GeminiJsonSchema.string("OK"))
                 ),
-                thinkingLevel = null,
-                timeoutMs = 12_000L,
+                thinkingLevel = "LOW",
+                timeoutMs = 14_000L,
                 apiKey = key
             )
             if (response.isBlank()) throw IOException("Empty response from AI")
-            if (isVertexExpressKey(key)) "Connected (Vertex Express)" else "Connected (Gemini API)"
+            val activeModel = lastWorkingModelByKey[key.hashCode()]?.ifBlank { null }
+            val modeLabel = if (isVertexExpressKey(key)) "Vertex Express" else "Gemini API"
+            if (activeModel != null) "Connected ($activeModel · $modeLabel)" else "Connected ($modeLabel)"
         }
     }
 
@@ -162,12 +177,112 @@ object GeminiDirectRestClient {
 
     internal fun resolveCandidateModels(requestedModel: String, apiKey: String): List<String> {
         val req = requestedModel.trim()
+        val cached = lastWorkingModelByKey[apiKey.hashCode()]?.trim().orEmpty()
         val ordered = if (isVertexExpressKey(apiKey)) {
-            listOf(req, "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash")
+            listOf(
+                cached,
+                req,
+                "gemini-3.8-flash",
+                "gemini-3.5-flash-lite",
+                "gemini-2.5-flash",
+                "gemini-2.5-flash-lite"
+            )
         } else {
-            listOf(req, "gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash")
+            listOf(
+                cached,
+                req,
+                "gemini-3.8-flash",
+                "gemini-3.5-flash",
+                "gemini-3.5-flash-lite",
+                "gemini-2.5-flash",
+                "gemini-2.5-flash-lite"
+            )
         }
         return ordered.filter { it.isNotBlank() }.distinct()
+    }
+
+    internal fun parseAndRankDiscoveredModels(rawModelsJson: String): List<String> {
+        val root = runCatching { JSONObject(rawModelsJson) }.getOrNull() ?: return emptyList()
+        val arr = root.optJSONArray("models") ?: return emptyList()
+        val excludedTokens = listOf(
+            "embedding", "imagen", "veo", "tts", "audio", "live", "aqa",
+            "bisection", "robotics", "computer-use", "deep-research",
+            "2.0-flash", "1.5-", "1.0-", "vision", "learnlm"
+        )
+        val candidates = mutableListOf<String>()
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            val methods = item.optJSONArray("supportedGenerationMethods") ?: continue
+            var supportsGenerate = false
+            for (j in 0 until methods.length()) {
+                if (methods.optString(j) == "generateContent") {
+                    supportsGenerate = true
+                    break
+                }
+            }
+            if (!supportsGenerate) continue
+            val cleanName = item.optString("name", "").removePrefix("models/").trim()
+            if (cleanName.isBlank()) continue
+            val lower = cleanName.lowercase()
+            if (!lower.startsWith("gemini-")) continue
+            if (excludedTokens.any { lower.contains(it) }) continue
+            candidates.add(cleanName)
+        }
+
+        fun rank(name: String): Int {
+            val l = name.lowercase()
+            return when {
+                l.startsWith("gemini-4-hydrogen") -> 0
+                l.startsWith("gemini-4") && l.contains("flash") -> 1
+                l.startsWith("gemini-4") -> 2
+                l.startsWith("gemini-3.8-flash") -> 3
+                l.startsWith("gemini-3.6-flash") -> 4
+                l.startsWith("gemini-3.5-flash") && !l.contains("lite") -> 5
+                l.startsWith("gemini-3.5-flash-lite") -> 6
+                l.startsWith("gemini-3") && l.contains("flash") -> 7
+                l.startsWith("gemini-3") -> 8
+                l.startsWith("gemini-2.5-flash") && !l.contains("lite") && !l.contains("preview") -> 9
+                l.startsWith("gemini-2.5-flash-lite") && !l.contains("preview") -> 10
+                l.startsWith("gemini-2.5-flash") -> 11
+                l.startsWith("gemini-2.5-pro") -> 12
+                else -> 20
+            }
+        }
+
+        return candidates.distinct().sortedBy { rank(it) }
+    }
+
+    private fun discoverLiveModels(apiKey: String): List<String> {
+        val cacheKey = apiKey.hashCode()
+        val now = System.currentTimeMillis()
+        discoveredModelsByKey[cacheKey]?.let { (ts, cached) ->
+            if (now - ts < DISCOVERY_CACHE_TTL_MS && cached.isNotEmpty()) {
+                return cached
+            }
+        }
+        val conn = (URL(GEMINI_DEV_BASE_URL).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 6_000
+            readTimeout = 8_000
+            useCaches = false
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Connection", "close")
+            setRequestProperty("x-goog-api-key", apiKey)
+        }
+        return try {
+            val code = conn.responseCode
+            if (code !in 200..299) return emptyList()
+            val body = conn.inputStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            val ranked = parseAndRankDiscoveredModels(body)
+            if (ranked.isNotEmpty()) {
+                discoveredModelsByKey[cacheKey] = now to ranked
+            }
+            ranked
+        } catch (_: Exception) {
+            emptyList()
+        } finally {
+            conn.disconnect()
+        }
     }
 
     internal fun buildRequestBody(
@@ -258,11 +373,32 @@ object GeminiDirectRestClient {
         }
         return when (httpCode) {
             400 -> "Invalid AI request configuration."
-            401, 403 -> "Invalid or unauthorized Gemini API key. Check GEMINI_API_KEY in Secrets."
+            401, 403 -> "Invalid or unauthorized Gemini API key. Admin Settings me API key check karein."
             404 -> "Selected Gemini model was not found for this API key."
-            429 -> "Gemini API quota/rate limit reached. Please retry shortly."
+            429 -> "Gemini API quota/rate limit reached. Thodi der baad retry karein."
             503, 504 -> "Gemini AI server is temporarily busy."
             else -> "HTTP error $httpCode from Gemini API."
+        }
+    }
+
+    private fun resolveThinkingParams(
+        candidateModel: String,
+        requestedThinkingLevel: String?,
+        isVertex: Boolean
+    ): Pair<String?, Int?> {
+        if (isVertex) return null to null
+        val lower = candidateModel.lowercase()
+        return when {
+            lower == "gemini-4-hydrogen" || lower == "gemini-3.8-flash" -> "LOW" to null
+            lower == "gemini-3.5-flash-lite" -> "MINIMAL" to null
+            lower.startsWith("gemini-2.5-flash") && !lower.contains("lite") -> {
+                if (requestedThinkingLevel == null || requestedThinkingLevel.equals("MINIMAL", ignoreCase = true)) {
+                    null to 0
+                } else {
+                    null to null
+                }
+            }
+            else -> null to null
         }
     }
 
@@ -284,63 +420,73 @@ object GeminiDirectRestClient {
             )
         }
 
-        val candidates = resolveCandidateModels(modelName, key)
+        val initialCandidates = resolveCandidateModels(modelName, key)
+        val tried = LinkedHashSet<String>()
         var lastError: Exception? = null
-        val perCandidateTimeout = timeoutMs.coerceIn(12_000L, 35_000L)
+        var firstNon404Error: Exception? = null
+        val perCandidateTimeout = timeoutMs.coerceIn(10_000L, 30_000L)
         val isVertex = isVertexExpressKey(key)
 
-        for ((index, candidateModel) in candidates.withIndex()) {
-            val isGemini25Flash = candidateModel == "gemini-2.5-flash"
-            val isGemini25Lite = candidateModel.startsWith("gemini-2.5-flash-lite")
-            val isGemini20 = candidateModel.startsWith("gemini-2.0")
-            // gemini-2.5-flash-lite already has thinking disabled by default (0 overhead).
-            // Vertex AI v1 does not need thinkingConfig; only disable thinking on non-Vertex gemini-2.5-flash.
-            val effectiveThinkingBudget: Int? = when {
-                !isVertex && isGemini25Flash && (thinkingLevel == null || thinkingLevel.equals("MINIMAL", ignoreCase = true)) -> 0
-                else -> null
-            }
-            val effectiveThinkingLevel: String? = when {
-                isVertex || isGemini25Flash || isGemini25Lite || isGemini20 -> null
-                else -> thinkingLevel
-            }
-            try {
-                return@withContext executeWithAdaptiveRetry(
-                    modelName = candidateModel,
-                    systemPrompt = systemPrompt,
-                    userPrompt = userPrompt,
-                    temperature = temperature,
-                    maxOutputTokens = maxOutputTokens,
-                    responseSchema = responseSchema,
-                    thinkingLevel = effectiveThinkingLevel,
-                    thinkingBudget = effectiveThinkingBudget,
-                    timeoutMs = perCandidateTimeout,
-                    apiKey = key
-                )
-            } catch (e: GeminiHttpException) {
-                lastError = e
-                val retryableHttp = e.httpCode in setOf(400, 404, 429, 500, 502, 503, 504)
-                if (retryableHttp && index < candidates.lastIndex) {
-                    delay(200L)
+        suspend fun tryCandidateList(list: List<String>): String? {
+            for ((index, candidateModel) in list.withIndex()) {
+                if (!tried.add(candidateModel)) continue
+                val (effLevel, effBudget) = resolveThinkingParams(candidateModel, thinkingLevel, isVertex)
+                try {
+                    val result = executeWithAdaptiveRetry(
+                        modelName = candidateModel,
+                        systemPrompt = systemPrompt,
+                        userPrompt = userPrompt,
+                        temperature = temperature,
+                        maxOutputTokens = maxOutputTokens,
+                        responseSchema = responseSchema,
+                        thinkingLevel = effLevel,
+                        thinkingBudget = effBudget,
+                        timeoutMs = perCandidateTimeout,
+                        apiKey = key
+                    )
+                    lastWorkingModelByKey[key.hashCode()] = candidateModel
+                    return result
+                } catch (e: GeminiHttpException) {
+                    lastError = e
+                    if (e.httpCode != 404 && firstNon404Error == null) {
+                        firstNon404Error = e
+                    }
+                    // If cached model stopped working, clear cache so we don't stick to it
+                    if (lastWorkingModelByKey[key.hashCode()] == candidateModel) {
+                        lastWorkingModelByKey.remove(key.hashCode())
+                    }
+                    val retryableHttp = e.httpCode in setOf(400, 404, 429, 500, 502, 503, 504)
+                    if (retryableHttp) {
+                        if (index < list.lastIndex) delay(150L)
+                        continue
+                    }
+                    throw e
+                } catch (e: SocketTimeoutException) {
+                    lastError = e
+                    if (firstNon404Error == null) firstNon404Error = e
+                    if (index < list.lastIndex) delay(150L)
+                    continue
+                } catch (e: IOException) {
+                    lastError = e
+                    if (firstNon404Error == null) firstNon404Error = e
+                    if (index < list.lastIndex) delay(150L)
                     continue
                 }
-                throw e
-            } catch (e: SocketTimeoutException) {
-                lastError = e
-                if (index < candidates.lastIndex) {
-                    delay(200L)
-                    continue
-                }
-                throw e
-            } catch (e: IOException) {
-                lastError = e
-                if (index < candidates.lastIndex) {
-                    delay(200L)
-                    continue
-                }
-                throw e
             }
+            return null
         }
-        throw (lastError ?: IOException("Gemini API request failed for all candidate models."))
+
+        // Phase 1: Try known active candidates (starting with cached working model if present)
+        tryCandidateList(initialCandidates)?.let { return@withContext it }
+
+        // Phase 2: Self-healing live model discovery via GET /v1beta/models
+        val discovered = discoverLiveModels(key).filterNot { it in tried }.take(3)
+        if (discovered.isNotEmpty()) {
+            tryCandidateList(discovered)?.let { return@withContext it }
+        }
+
+        // Surface the most actionable error (avoid letting a trailing 404 hide a 429/403/timeout)
+        throw (firstNon404Error ?: lastError ?: IOException("Gemini API request failed for all available models."))
     }
 
     private fun executeWithAdaptiveRetry(

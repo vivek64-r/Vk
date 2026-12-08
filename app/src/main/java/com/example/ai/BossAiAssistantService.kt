@@ -280,7 +280,7 @@ Rules:
     ): Pair<String, String> {
         return if (GeminiDirectRestClient.isConfigured()) {
             try {
-                withTimeout(PRIMARY_TIMEOUT_MS) {
+                withTimeout(38_000L) {
                     GeminiDirectRestClient.generateStructuredJson(
                         modelName = PRIMARY_MODEL,
                         systemPrompt = systemPrompt,
@@ -289,7 +289,7 @@ Rules:
                         maxOutputTokens = 4096,
                         responseSchema = restSchema,
                         thinkingLevel = "LOW",
-                        timeoutMs = 15_000L
+                        timeoutMs = 14_000L
                     ) to "$PRIMARY_MODEL (API Key)"
                 }
             } catch (restError: CancellationException) {
