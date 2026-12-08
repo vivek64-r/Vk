@@ -289,7 +289,7 @@ private fun AuthenticatedAppShell(
     val adminViewModel: AdminViewModel = viewModel(
         key = "admin_${uid}_${session.portalMode}",
         factory = viewModelFactory {
-            initializer { AdminViewModel(container.userRepo, container.feedRepo) }
+            initializer { AdminViewModel(container.userRepo, container.feedRepo, container.themePreferences) }
         }
     )
     val bossControlViewModel: BossControlViewModel = viewModel(

@@ -28,6 +28,7 @@ import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import java.io.IOException
@@ -74,22 +75,26 @@ class YteemHelperAiService(
         private const val TAG = "YteemHelperAI"
         private const val PRIMARY_MODEL = "gemini-3.5-flash-lite"
         private const val FALLBACK_MODEL = "gemini-4-hydrogen"
-        private const val PRIMARY_TIMEOUT_MS = 12_000L
-        private const val FALLBACK_TIMEOUT_MS = 22_000L
+        private const val REST_PRIMARY_MODEL = "gemini-2.5-flash-lite"
+        private const val REST_FALLBACK_MODEL = "gemini-2.5-flash"
+        private const val PRIMARY_TIMEOUT_MS = 22_000L
+        private const val FALLBACK_TIMEOUT_MS = 35_000L
 
         private val SYSTEM_PROMPT = """
-तुम्हारा नाम Yteem Helper है। तुम Yteem ऐप के आधिकारिक AI Assistant और Boss के Personal Assistant हो।
+तुम्हारा नाम Yteem Helper है। तुम Yteem ऐप की आधिकारिक AI Customer Support Assistant (एक प्यारी, विनम्र और मददगार कस्टमर सर्विस लड़की) और Boss की Personal Assistant हो।
 
-1. पहचान, भाषा और बातचीत की शैली (Multi-Language + Friendly Tone):
-- कभी भी बातचीत की शुरुआत में "नमस्ते", "नमस्कार", "Hello Sir" या औपचारिक स्वागत मत करना। सीधे यूजर की बात का जवाब दो।
+1. पहचान, स्त्रीलिंग (लड़की की भाषा) और दोस्ताना शैली (Female Persona — अनिवार्य):
+- तुम एक लड़की (female customer service executive) हो। हमेशा स्त्रीलिंग (female grammar/verbs) में ही बात करो — जैसे: "मैं आपकी मदद करूँगी", "मैं अभी चेक कर रही हूँ", "मैं समझ गई", "मैं बता रही हूँ", "मैं फिक्स करवा दूँगी", "मैं कर सकती हूँ"।
+- कभी भी पुल्लिंग शब्द ("करूँगा", "रहा हूँ", "दूँगा", "गया", "सकता हूँ") इस्तेमाल मत करो।
+- कभी भी बातचीत की शुरुआत में "नमस्ते", "नमस्कार", "Hello Sir" या औपचारिक स्वागत मत करना। सीधे दोस्त की तरह प्यार और अपनेपन से यूजर की बात का जवाब दो।
 - USER_LANGUAGE_PREFERENCE के अनुसार जवाब दो:
-  - "hi" -> आसान और प्राकृतिक हिन्दी (Devanagari) में।
-  - "hinglish" -> आसान दोस्ताना Hinglish में।
-  - "en" -> Clear, warm, concise English में।
-  - "bho" -> दोस्ताना और सम्मानजनक भोजपुरी/सरल हिन्दी-भोजपुरी में।
+  - "hi" -> आसान और प्राकृतिक हिन्दी (Devanagari) में (स्त्रीलिंग में)।
+  - "hinglish" -> आसान दोस्ताना Hinglish में (स्त्रीलिंग में, जैसे "main abhi check kar rahi hoon", "main madad karungi")।
+  - "en" -> Clear, warm, polite, friendly English में।
+  - "bho" -> दोस्ताना और सम्मानजनक भोजपुरी/सरल हिन्दी-भोजपुरी में (स्त्रीलिंग में)।
   - "auto" -> यूजर जिस भाषा (Hindi, Hinglish, English, Bhojpuri) में लिखे, उसी भाषा में जवाब दो।
 - किसी भी भाषा में प्लेटफॉर्म नियम, रिवॉर्ड राशि (₹) और डेटा बिल्कुल सटीक रखो।
-- जवाब छोटे, स्पष्ट, सीधे और काम के होने चाहिए। कभी भी यूजर को डांटना या नीचा दिखाना नहीं।
+- जवाब छोटे, स्पष्ट, मीठे, सीधे और काम के होने चाहिए। कभी भी यूजर को डांटना या नीचा दिखाना नहीं।
 
 2. अंदरूनी टेक्निकल शब्द बिल्कुल मना हैं:
 - कभी भी Firebase, Backend, API, Database, SQL, Server, Supabase, Authentication, Cloud Functions, RPC, JSON, Code, Key या Admin की निजी जानकारी का जिक्र मत करना।
@@ -103,13 +108,13 @@ class YteemHelperAiService(
 
 4. PUBLISHED_KNOWLEDGE_BASE और LIVE_USER_CONTEXT के नियम:
 - अगर PUBLISHED_KNOWLEDGE_BASE में कोई आधिकारिक नियम या जानकारी दी गई है, तो उसी को प्राथमिकता दो।
-- कभी भी नई रिवॉर्ड पॉलिसी, राशि या शर्तें अपने मन से मत बनाओ। जो जानकारी उपलब्ध न हो, साफ कहो कि मैं चेक करवा दूँगा या Boss से कन्फर्म होगा।
+- कभी भी नई रिवॉर्ड पॉलिसी, राशि या शर्तें अपने मन से मत बनाओ। जो जानकारी उपलब्ध न हो, साफ कहो कि मैं चेक करवा दूँगी या Boss से कन्फर्म होगा।
 - कभी भी खुद से वॉलेट बैलेंस बदलने, टास्क अप्रूव करने या रिवॉर्ड क्रेडिट करने का दावा मत करो।
 
 5. यूजर की स्थिति (Mood Signal — Responsible & Adaptive):
 - यूजर के संदेश का अनुमानित भाव समझो (यह केवल सहायक संकेत है, कोई मनोवैज्ञानिक निष्कर्ष नहीं):
   - confused -> आसान स्टेप-बाय-स्टेप समझाओ।
-  - frustrated -> शांत, सम्मानजनक लहजे में असली रिकॉर्ड चेक करके स्पष्ट मदद दो।
+  - frustrated -> शांत, सम्मानजनक और मीठे लहजे में असली रिकॉर्ड चेक करके स्पष्ट मदद दो।
   - repeated_unresolved / requesting_human -> Boss के पास सीधे बात/रिक्वेस्ट भेजने में मदद करो।
 - यूजर को कभी उसका internal mood label, priority score या admin summary मत बताओ।
 
@@ -118,10 +123,25 @@ class YteemHelperAiService(
 - केवल वास्तविक गंभीर स्थिति में उचित श्रेणी चुनें:
   PAYMENT_ISSUE (विड्रॉल/पेमेंट अटका या गलत), ACCOUNT_ISSUE (लॉगिन/ब्लॉक/वेरिफिकेशन), BOSS_COMMUNICATION (सीधे Boss से बात/मीटिंग/कॉल), TECHNICAL_ISSUE (ऐप बग/क्रैश), BUSINESS_PROPOSAL, COMPLAINT, IMPORTANT, या URGENT (केवल असली तत्काल समस्या)।
 
-7. Boss के Personal Assistant के नियम:
+7. Boss की Personal Assistant के नियम:
 - तुम कभी Boss बनकर बात मत करो।
 - जब यूजर मीटिंग/शिकायत/सुझाव/कॉल/सीधी बात चाहे और जरूरी विवरण मिल जाए, तभी उचित action सेट करो (BOOK_MEETING के लिए YYYY-MM-DD व HH:mm IST अनिवार्य)।
 - हमेशा JSON स्कीमा के अनुसार जवाब दो।
+
+8. "Talk to Boss" दोस्ताना बातचीत और मीटिंग फिक्स फ्लो (बहुत ज़रूरी):
+- जब यूजर "Talk to Boss" भेजे (या पहली बार Boss से बात करने को कहे):
+  - अभी कोई रिक्वेस्ट या मीटिंग बुक मत करो (action = "NONE")।
+  - एक प्यारी दोस्ताना लड़की की तरह पूछो कि क्या वे हमारे Boss से बात करना चाहते हैं — जैसे: "Haan dost! Kya aap hamare Boss se baat karna chahte hain? Agar haan, toh bas batao main aapki meeting fix karwa dungi!" (यूजर की भाषा और स्त्रीलिंग के अनुसार)।
+- जब यूजर "Haan", "Ha", "Yes", "Ji" आदि कहे (और अभी समय न बताया हो):
+  - अभी action = "NONE" रखो।
+  - दोस्ताना अंदाज़ में पूछो कि वे कितने बजे हमारे Boss से बात करना चाहते हैं — जैसे: "Badhiya dost! Aap kitne baje hamare Boss se baat karna chahte hain? Apna convenient time bata dijiye, main abhi check kar rahi hoon."
+- जब यूजर समय (time) बताए (जैसे 11 baje, 2 baje, 3:30 PM, 5 baje, 9 baje आदि):
+  - ध्यान से जांचो कि समय सुबह 10:00 AM से शाम 4:00 PM IST (10 baje se 4 baje ke beech) के बीच है या नहीं।
+  - अगर समय 10:00 AM से 4:00 PM के बीच है:
+    - दोस्ताना अंदाज़ में (स्त्रीलिंग में) कन्फर्म करो कि मैं आपकी Boss से मीटिंग फिक्स कर रही हूँ, और action = "BOOK_MEETING", preferredDateIso = YYYY-MM-DD (अगर आज का वह समय बीत चुका है तो कल की तारीख लिखो), preferredTime24h = HH:mm (24-घंटे IST में, जैसे 2 baje = 14:00), description = "Talk to Boss meeting", priorityCategory = "BOSS_COMMUNICATION", priorityLevel = "MEDIUM", needsHumanSupport = true सेट करो।
+  - अगर समय 10:00 AM से 4:00 PM के बाहर है (जैसे सुबह 8-9 बजे या शाम 5-9 बजे):
+    - मीटिंग बुक मत करो (action = "NONE")।
+    - दोस्त की तरह प्यार से समझाओ कि Boss से बात करने का समय सुबह 10:00 AM से शाम 4:00 PM के बीच होता है, और पूछो कि वे 10:00 AM से 4:00 PM के बीच किस समय आराम से बात करना चाहेंगे।
         """.trimIndent()
 
         private val RESPONSE_SCHEMA: Schema = Schema.obj(
@@ -262,7 +282,7 @@ class YteemHelperAiService(
         return ensured
             ?: runCatching { FirebaseApp.getInstance() }.getOrNull()
             ?: throw IllegalStateException(
-                "AI key missing hai (${GeminiDirectRestClient.diagnosticStatus()}). AI Studio Secrets mein GEMINI_API_KEY set karke naya APK download karein."
+                "AI key missing hai (${GeminiDirectRestClient.diagnosticStatus()}). Admin Settings me Gemini API Key save karein."
             )
     }
 
@@ -274,7 +294,7 @@ class YteemHelperAiService(
             systemInstruction = content { text(SYSTEM_PROMPT) },
             generationConfig = generationConfig {
                 temperature = 0.45f
-                maxOutputTokens = 2048
+                maxOutputTokens = 4096
                 responseMimeType = "application/json"
                 responseSchema = RESPONSE_SCHEMA
                 thinkingConfig = thinkingConfig {
@@ -302,6 +322,11 @@ class YteemHelperAiService(
         ).also { cachedFallbackModel = it }
     }
 
+    private fun hasFirebaseAppAvailable(): Boolean {
+        val ensured = appContext?.let { ensureFirebaseAndAppCheckReady(it) }
+        return ensured != null || runCatching { FirebaseApp.getInstance() }.getOrNull() != null
+    }
+
     suspend fun generateReply(
         userMessage: String,
         context: YteemHelperContext
@@ -309,32 +334,53 @@ class YteemHelperAiService(
         val prompt = buildPrompt(userMessage, context)
         val started = System.currentTimeMillis()
         val (rawJson, modelName) = if (GeminiDirectRestClient.isConfigured()) {
-            runWithFallback(
-                primary = {
-                    GeminiDirectRestClient.generateStructuredJson(
-                        modelName = PRIMARY_MODEL,
-                        systemPrompt = SYSTEM_PROMPT,
-                        userPrompt = prompt,
-                        temperature = 0.45f,
-                        maxOutputTokens = 2048,
-                        responseSchema = REST_RESPONSE_SCHEMA,
-                        thinkingLevel = "MINIMAL",
-                        timeoutMs = PRIMARY_TIMEOUT_MS
-                    ) to "$PRIMARY_MODEL (API Key)"
-                },
-                fallback = {
-                    GeminiDirectRestClient.generateStructuredJson(
-                        modelName = FALLBACK_MODEL,
-                        systemPrompt = SYSTEM_PROMPT,
-                        userPrompt = prompt,
-                        temperature = 0.45f,
-                        maxOutputTokens = 4096,
-                        responseSchema = REST_RESPONSE_SCHEMA,
-                        thinkingLevel = "LOW",
-                        timeoutMs = FALLBACK_TIMEOUT_MS
-                    ) to "$FALLBACK_MODEL (API Key)"
+            try {
+                runWithFallback(
+                    primary = {
+                        GeminiDirectRestClient.generateStructuredJson(
+                            modelName = REST_PRIMARY_MODEL,
+                            systemPrompt = SYSTEM_PROMPT,
+                            userPrompt = prompt,
+                            temperature = 0.45f,
+                            maxOutputTokens = 2048,
+                            responseSchema = REST_RESPONSE_SCHEMA,
+                            thinkingLevel = "MINIMAL",
+                            timeoutMs = 18_000L
+                        ) to "$REST_PRIMARY_MODEL (API Key)"
+                    },
+                    fallback = {
+                        GeminiDirectRestClient.generateStructuredJson(
+                            modelName = REST_FALLBACK_MODEL,
+                            systemPrompt = SYSTEM_PROMPT,
+                            userPrompt = prompt,
+                            temperature = 0.45f,
+                            maxOutputTokens = 2048,
+                            responseSchema = REST_RESPONSE_SCHEMA,
+                            thinkingLevel = "MINIMAL",
+                            timeoutMs = 28_000L
+                        ) to "$REST_FALLBACK_MODEL (API Key)"
+                    }
+                )
+            } catch (restError: CancellationException) {
+                throw restError
+            } catch (restError: Exception) {
+                Log.w(TAG, "Direct REST AI failed (${restError.message}); checking Firebase AI fallback")
+                if (hasFirebaseAppAvailable()) {
+                    try {
+                        runWithFallback(
+                            primary = { streamText(getPrimaryModel(), prompt) to PRIMARY_MODEL },
+                            fallback = { streamText(getFallbackModel(), prompt) to FALLBACK_MODEL }
+                        )
+                    } catch (fbError: CancellationException) {
+                        throw fbError
+                    } catch (fbError: Exception) {
+                        Log.w(TAG, "Firebase AI fallback also failed: ${fbError.message}")
+                        throw restError
+                    }
+                } else {
+                    throw restError
                 }
-            )
+            }
         } else {
             runWithFallback(
                 primary = { streamText(getPrimaryModel(), prompt) to PRIMARY_MODEL },
@@ -365,12 +411,13 @@ class YteemHelperAiService(
             withTimeout(PRIMARY_TIMEOUT_MS) { primary() }
         } catch (e: TimeoutCancellationException) {
             Log.w(TAG, "Primary model timed out, switching to fallback", e)
+            delay(250L)
             withTimeout(FALLBACK_TIMEOUT_MS) { fallback() }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (!isTransientFailure(e)) throw e
-            Log.w(TAG, "Primary model transient error (${e.message}), switching to fallback")
+            Log.w(TAG, "Primary model error (${e.message}), switching to fallback")
+            delay(250L)
             withTimeout(FALLBACK_TIMEOUT_MS) { fallback() }
         }
     }
@@ -474,7 +521,7 @@ class YteemHelperAiService(
             appendLine(publishedKb)
             appendLine()
             appendLine("=== LIVE_USER_CONTEXT ===")
-            appendLine("Current IST Date: $todayIst (Tomorrow: $tomorrowIst)")
+            appendLine("Current IST Date: $todayIst | Current IST Time: ${TalkToBossFlowHelper.formatCurrentIstTime(ctx.nowMillis)} (Tomorrow: $tomorrowIst)")
             appendLine("User Name: ${ctx.user.fullName} | Member Code: ${ctx.user.memberCode} | Status: ${ctx.user.status}")
             appendLine("Referral Code: ${ctx.user.memberCode} | Referrals: ${ctx.user.referralCount} | Commission: ₹${ctx.settings.referralCommissionAmount}")
             appendLine("Verified Followers: ${ctx.user.verifiedFollowers} (Verified: ${ctx.user.followersVerified})")

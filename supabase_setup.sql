@@ -4695,3 +4695,10 @@ ALTER TABLE public.yteem_settings
     ADD COLUMN IF NOT EXISTS live_feature_flags_json text NOT NULL DEFAULT '',
     ADD COLUMN IF NOT EXISTS live_home_cards_json text NOT NULL DEFAULT '';
 
+-- ============================================================================
+-- 12. ADMIN-CONFIGURABLE PERMANENT GEMINI AI API KEY (ADDITIVE)
+-- ============================================================================
+
+ALTER TABLE public.yteem_settings
+    ADD COLUMN IF NOT EXISTS gemini_api_key text NOT NULL DEFAULT '';
+

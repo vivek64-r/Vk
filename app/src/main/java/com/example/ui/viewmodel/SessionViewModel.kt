@@ -2,6 +2,7 @@ package com.example.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ai.GeminiDirectRestClient
 import com.example.data.model.Announcement
 import com.example.data.model.AppNotification
 import com.example.data.model.AppSettings
@@ -47,6 +48,25 @@ class SessionViewModel(
     val appSettings: StateFlow<UiState<AppSettings>> = userRepo.observeAppSettings()
         .asUiState("Failed to load app settings")
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(0L), UiState.Loading)
+
+    init {
+        viewModelScope.launch {
+            themePreferences.savedGeminiApiKey.collect { localKey ->
+                if (localKey.isNotBlank()) {
+                    GeminiDirectRestClient.updateRuntimeApiKey(localKey)
+                }
+            }
+        }
+        viewModelScope.launch {
+            appSettings.collect { state ->
+                val cloudKey = (state as? UiState.Success)?.data?.geminiApiKey?.trim().orEmpty()
+                if (cloudKey.isNotBlank()) {
+                    GeminiDirectRestClient.updateRuntimeApiKey(cloudKey)
+                    themePreferences.setSavedGeminiApiKey(cloudKey)
+                }
+            }
+        }
+    }
 
     val myProfile: StateFlow<UiState<UserProfile?>> = userRepo.observeMyProfile(currentUserId)
         .asUiState("Failed to load member profile")

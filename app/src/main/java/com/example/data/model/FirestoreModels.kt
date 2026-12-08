@@ -131,6 +131,7 @@ data class AppSettings(
     val liveUpdateNotes: String = "",
     val liveFeatureFlagsJson: String = "",
     val liveHomeCardsJson: String = "",
+    val geminiApiKey: String = "",
     val termsSummary: String = "All community posts, tasks, creator records, and payouts follow yteem moderation and verification rules.",
     val privacySummary: String = "Your private profile, login credentials, direct support messages, wallet balance, and work history are strictly isolated.",
     val updatedAt: AppTimestamp? = null

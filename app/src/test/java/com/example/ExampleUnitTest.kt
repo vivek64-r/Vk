@@ -503,4 +503,65 @@ class ExampleUnitTest {
       )
     )
   }
+
+  @Test
+  fun talkToBossFlowParsesTimeAndEnforcesTenToFourWindow() {
+    val settings = com.example.data.model.AppSettings(
+      bossMeetingStartTime = "10:10",
+      bossMeetingEndTime = "16:00",
+      bossMeetingDurationMins = 15,
+      bossMeetingBufferMins = 5
+    )
+    val historyAskingTime = listOf(
+      com.example.data.model.DirectMessage(id = "m1", senderRole = "MEMBER", text = "Talk to Boss"),
+      com.example.data.model.DirectMessage(id = "m2", senderRole = "AI", text = "Haan dost! Kya aap hamare Boss se baat karna chahte hain?"),
+      com.example.data.model.DirectMessage(id = "m3", senderRole = "MEMBER", text = "Haan"),
+      com.example.data.model.DirectMessage(id = "m4", senderRole = "AI", text = "Badhiya dost! Aap kitne baje hamare Boss se baat karna chahte hain?")
+    )
+
+    // Morning 09:00 AM IST on 2026-12-10 -> 03:30 UTC
+    val morningIstMs = AppTimestamp.parseIso("2026-12-10T03:30:00Z")!!.toDate().time
+
+    // "2 baje" -> 14:00 IST -> INSIDE 10 AM - 4 PM -> books today 2026-12-10 at 14:00
+    val twoPm = com.example.ai.TalkToBossFlowHelper.evaluateUserTime("2 baje", historyAskingTime, settings, morningIstMs)
+    assertTrue(twoPm is com.example.ai.TalkToBossTimeDecision.InsideWindow)
+    twoPm as com.example.ai.TalkToBossTimeDecision.InsideWindow
+    assertEquals("2026-12-10", twoPm.bookingDateIsoIst)
+    assertEquals("14:00", twoPm.bookingTime24h)
+    assertFalse(twoPm.rolledToTomorrow)
+
+    // "10 baje" -> inside 10 AM - 4 PM, aligns cleanly to server start 10:10
+    val tenAm = com.example.ai.TalkToBossFlowHelper.evaluateUserTime("10 baje", historyAskingTime, settings, morningIstMs)
+    assertTrue(tenAm is com.example.ai.TalkToBossTimeDecision.InsideWindow)
+    tenAm as com.example.ai.TalkToBossTimeDecision.InsideWindow
+    assertEquals("10:10", tenAm.bookingTime24h)
+
+    // "4 baje" -> inside 10 AM - 4 PM, aligns to 15:45 so 15m meeting finishes at 16:00
+    val fourPm = com.example.ai.TalkToBossFlowHelper.evaluateUserTime("4 baje", historyAskingTime, settings, morningIstMs)
+    assertTrue(fourPm is com.example.ai.TalkToBossTimeDecision.InsideWindow)
+    fourPm as com.example.ai.TalkToBossTimeDecision.InsideWindow
+    assertEquals("15:45", fourPm.bookingTime24h)
+
+    // "5 baje" -> OUTSIDE 10 AM - 4 PM (5:00 PM)
+    val fivePm = com.example.ai.TalkToBossFlowHelper.evaluateUserTime("5 baje", historyAskingTime, settings, morningIstMs)
+    assertTrue(fivePm is com.example.ai.TalkToBossTimeDecision.OutsideWindow)
+    fivePm as com.example.ai.TalkToBossTimeDecision.OutsideWindow
+    assertEquals("5:00 PM", fivePm.requestedTime.formatted12h())
+
+    // "subah 9 baje" -> OUTSIDE 10 AM - 4 PM (9:00 AM)
+    val nineAm = com.example.ai.TalkToBossFlowHelper.evaluateUserTime("subah 9 baje", historyAskingTime, settings, morningIstMs)
+    assertTrue(nineAm is com.example.ai.TalkToBossTimeDecision.OutsideWindow)
+
+    // "raat 8 baje" -> OUTSIDE 10 AM - 4 PM (8:00 PM)
+    val eightPm = com.example.ai.TalkToBossFlowHelper.evaluateUserTime("raat 8 baje", historyAskingTime, settings, morningIstMs)
+    assertTrue(eightPm is com.example.ai.TalkToBossTimeDecision.OutsideWindow)
+
+    // Evening 06:00 PM IST on 2026-12-10 -> 12:30 UTC: "2 baje" automatically rolls to tomorrow 2026-12-11
+    val eveningIstMs = AppTimestamp.parseIso("2026-12-10T12:30:00Z")!!.toDate().time
+    val nextDayTwoPm = com.example.ai.TalkToBossFlowHelper.evaluateUserTime("2 baje", historyAskingTime, settings, eveningIstMs)
+    assertTrue(nextDayTwoPm is com.example.ai.TalkToBossTimeDecision.InsideWindow)
+    nextDayTwoPm as com.example.ai.TalkToBossTimeDecision.InsideWindow
+    assertEquals("2026-12-11", nextDayTwoPm.bookingDateIsoIst)
+    assertTrue(nextDayTwoPm.rolledToTomorrow)
+  }
 }

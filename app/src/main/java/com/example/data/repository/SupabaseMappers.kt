@@ -101,6 +101,7 @@ internal fun JSONObject.toAppSettings(): AppSettings = AppSettings(
     liveUpdateNotes = optStr("live_update_notes", ""),
     liveFeatureFlagsJson = optStr("live_feature_flags_json", ""),
     liveHomeCardsJson = optStr("live_home_cards_json", ""),
+    geminiApiKey = optStr("gemini_api_key", ""),
     termsSummary = optStr("terms_summary", AppSettings().termsSummary),
     privacySummary = optStr("privacy_summary", AppSettings().privacySummary),
     updatedAt = optTs("updated_at")

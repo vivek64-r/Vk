@@ -4,6 +4,8 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.BossAiAssistantService
+import com.example.ai.TalkToBossFlowHelper
+import com.example.ai.TalkToBossTimeDecision
 import com.example.ai.YteemHelperAiResult
 import com.example.ai.YteemHelperAiService
 import com.example.ai.YteemHelperContext
@@ -42,6 +44,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -90,7 +93,16 @@ class CommunityViewModel(
     private val _isGeneratingSmartReplies = MutableStateFlow(false)
     val isGeneratingSmartReplies: StateFlow<Boolean> = _isGeneratingSmartReplies.asStateFlow()
 
+    private data class PendingAiRequest(
+        val memberUid: String,
+        val sourceMessageId: String,
+        val userPrompt: String,
+        val expectedNonce: Long,
+        val baseContext: YteemHelperContext
+    )
+
     private var pendingAiJob: Job? = null
+    private var lastFailedAiRequest: PendingAiRequest? = null
 
     val publishedKnowledge: StateFlow<List<KnowledgeArticle>> = bossControlRepo.observePublishedKnowledge()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(0L), emptyList())
@@ -153,6 +165,18 @@ class CommunityViewModel(
 
     fun dismissAiError() {
         _aiErrorMessage.value = null
+    }
+
+    fun retryLastAiReply() {
+        val req = lastFailedAiRequest ?: return
+        _aiErrorMessage.value = null
+        triggerYteemHelperReply(
+            memberUid = req.memberUid,
+            sourceMessageId = req.sourceMessageId,
+            userPrompt = req.userPrompt,
+            expectedNonce = req.expectedNonce,
+            baseContext = req.baseContext.copy(nowMillis = System.currentTimeMillis())
+        )
     }
 
     fun clearBookingResult() {
@@ -293,16 +317,18 @@ class CommunityViewModel(
             _isAiThinking.value = true
             _aiErrorMessage.value = null
             try {
-                // Only fetch live meeting slots when the user asks about meetings/slots/calls/timing
+                // Fetch live meeting slots when the user asks about meetings/slots/calls/timing or is in Talk-to-Boss flow
                 val lowerPrompt = userPrompt.lowercase()
-                val needsSlots = listOf("meet", "slot", "book", "time", "baje", "schedule", "call", "baat", "boss")
+                val inTalkToBossFlow = TalkToBossFlowHelper.isInTalkToBossFlow(userPrompt, baseContext.recentMessages)
+                val needsSlots = inTalkToBossFlow || listOf("meet", "slot", "book", "time", "baje", "bje", "schedule", "call", "baat", "boss")
                     .any { lowerPrompt.contains(it) }
                 val todaySlots = if (needsSlots) {
                     _availableSlots.value.ifEmpty {
-                        bossCommRepo
-                            .fetchAvailableMeetingSlots(BossMeetingScheduler.istDateString(0))
-                            .getOrDefault(emptyList())
-                            .also { if (it.isNotEmpty()) _availableSlots.value = it }
+                        withTimeoutOrNull(3_500L) {
+                            bossCommRepo
+                                .fetchAvailableMeetingSlots(BossMeetingScheduler.istDateString(0))
+                                .getOrDefault(emptyList())
+                        }.orEmpty().also { if (it.isNotEmpty()) _availableSlots.value = it }
                     }
                 } else {
                     _availableSlots.value
@@ -312,20 +338,96 @@ class CommunityViewModel(
                     todayAvailableSlots = todaySlots,
                     publishedKnowledge = publishedKnowledge.value
                 )
-                val aiResult = yteemHelperAi.generateReply(userPrompt, enrichedContext)
-                val actionSuffix = if (aiResult.action != "NONE") {
-                    executeStructuredBossAction(aiResult, userPrompt)
-                } else ""
-                val finalReply = buildString {
-                    append(aiResult.reply.trim())
-                    if (actionSuffix.isNotBlank()) {
-                        append("\n\n")
-                        append(actionSuffix.trim())
+                val rawAiResult = yteemHelperAi.generateReply(userPrompt, enrichedContext)
+                val timeDecision = TalkToBossFlowHelper.evaluateUserTime(
+                    userMessage = userPrompt,
+                    recentMessages = enrichedContext.recentMessages,
+                    settings = enrichedContext.settings,
+                    nowMillis = enrichedContext.nowMillis
+                )
+
+                val (aiResult, bookingOverrideStartIso) = when (timeDecision) {
+                    is TalkToBossTimeDecision.OutsideWindow -> {
+                        val lowerReply = rawAiResult.reply.lowercase()
+                        val mentionsWindow = (lowerReply.contains("10") && lowerReply.contains("4")) ||
+                            (lowerReply.contains("10:00") && lowerReply.contains("4:00"))
+                        val falselyConfirmed = listOf("confirm", "fix ho", "book ho", "booked", "scheduled")
+                            .any { lowerReply.contains(it) }
+                        val safeReply = if (mentionsWindow && !falselyConfirmed) {
+                            rawAiResult.reply
+                        } else {
+                            TalkToBossFlowHelper.buildFriendlyOutOfWindowReply(
+                                requestedTime = timeDecision.requestedTime,
+                                windowLabel = timeDecision.windowLabel,
+                                preferredLanguage = rawAiResult.detectedLanguage.ifBlank { enrichedContext.preferredLanguage }
+                            )
+                        }
+                        rawAiResult.copy(
+                            reply = safeReply,
+                            action = "NONE",
+                            preferredDateIso = "",
+                            preferredTime24h = ""
+                        ) to null
                     }
-                }.trim()
+                    is TalkToBossTimeDecision.InsideWindow -> {
+                        val merged = rawAiResult.copy(
+                            action = "BOOK_MEETING",
+                            description = rawAiResult.description.ifBlank { "Talk to Boss meeting (${timeDecision.requestedTime.formatted12h()} IST)" },
+                            preferredDateIso = timeDecision.bookingDateIsoIst,
+                            preferredTime24h = timeDecision.bookingTime24h,
+                            priorityCategory = "BOSS_COMMUNICATION",
+                            priorityLevel = if (rawAiResult.priorityLevel == "LOW") "MEDIUM" else rawAiResult.priorityLevel,
+                            needsHumanSupport = true
+                        )
+                        merged to timeDecision.bookingStartIsoUtc
+                    }
+                    TalkToBossTimeDecision.NotApplicable -> {
+                        if (rawAiResult.action == "BOOK_MEETING" &&
+                            rawAiResult.preferredTime24h.isNotBlank() &&
+                            !TalkToBossFlowHelper.isTime24hWithinWindow(rawAiResult.preferredTime24h, enrichedContext.settings)
+                        ) {
+                            val parsedAiTime = TalkToBossFlowHelper.parseTimeFromUserMessage(rawAiResult.preferredTime24h)
+                            val fallbackReply = if (parsedAiTime != null) {
+                                TalkToBossFlowHelper.buildFriendlyOutOfWindowReply(
+                                    requestedTime = parsedAiTime,
+                                    windowLabel = "10:00 AM se 4:00 PM",
+                                    preferredLanguage = rawAiResult.detectedLanguage.ifBlank { enrichedContext.preferredLanguage }
+                                )
+                            } else {
+                                rawAiResult.reply
+                            }
+                            rawAiResult.copy(
+                                reply = fallbackReply,
+                                action = "NONE",
+                                preferredDateIso = "",
+                                preferredTime24h = ""
+                            ) to null
+                        } else {
+                            rawAiResult to null
+                        }
+                    }
+                }
+
+                val actionOutcome = if (aiResult.action != "NONE") {
+                    executeStructuredBossAction(aiResult, userPrompt, bookingOverrideStartIso)
+                } else {
+                    StructuredActionOutcome()
+                }
+                val finalReply = if (actionOutcome.replaceAiReply && actionOutcome.message.isNotBlank()) {
+                    actionOutcome.message.trim()
+                } else {
+                    buildString {
+                        append(aiResult.reply.trim())
+                        if (actionOutcome.message.isNotBlank()) {
+                            append("\n\n")
+                            append(actionOutcome.message.trim())
+                        }
+                    }.trim()
+                }
 
                 // Post visible reply to chat FIRST so the user sees it immediately without waiting for telemetry
                 if (finalReply.isNotBlank()) {
+                    lastFailedAiRequest = null
                     communityRepo.postAiReply(
                         memberUid = memberUid,
                         replyText = finalReply,
@@ -357,6 +459,13 @@ class CommunityViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Yteem Helper AI generation failed", e)
+                lastFailedAiRequest = PendingAiRequest(
+                    memberUid = memberUid,
+                    sourceMessageId = sourceMessageId,
+                    userPrompt = userPrompt,
+                    expectedNonce = expectedNonce,
+                    baseContext = baseContext
+                )
                 viewModelScope.launch {
                     bossControlRepo.recordAiAnalysis(
                         memberUid = memberUid,
@@ -373,28 +482,39 @@ class CommunityViewModel(
                         errorMessage = e.message
                     )
                 }
-                _aiErrorMessage.value = "Yteem Helper abhi reply nahi bhej pa raha hai (${e.message?.take(120) ?: "connection issue"}). Thodi der baad dobara try karein ya upar Boss quick options use karein."
+                val shortReason = e.message?.trim()?.take(90).orEmpty()
+                _aiErrorMessage.value = if (shortReason.isNotBlank()) {
+                    "Abhi reply nahi bhej pa rahi hoon ($shortReason). Please Retry par tap karein!"
+                } else {
+                    "Abhi reply nahi bhej pa rahi hoon. Please Retry par tap karein!"
+                }
             } finally {
                 _isAiThinking.value = false
             }
         }
     }
 
+    private data class StructuredActionOutcome(
+        val message: String = "",
+        val replaceAiReply: Boolean = false
+    )
+
     private suspend fun executeStructuredBossAction(
         aiResult: YteemHelperAiResult,
-        fallbackUserText: String
-    ): String {
+        fallbackUserText: String,
+        overrideStartIsoUtc: String? = null
+    ): StructuredActionOutcome {
         val desc = aiResult.description.ifBlank { fallbackUserText.take(300) }
         val refId = aiResult.relatedRefId.ifBlank { null }
 
         return when (aiResult.action) {
             "BOOK_MEETING" -> {
-                val startIso = parseIstDateAndTimeToUtcIso(
+                val startIso = overrideStartIsoUtc ?: parseIstDateAndTimeToUtcIso(
                     dateIsoIst = aiResult.preferredDateIso.ifBlank { BossMeetingScheduler.istDateString(0) },
                     time24h = aiResult.preferredTime24h
                 )
                 if (startIso == null) {
-                    ""
+                    StructuredActionOutcome()
                 } else {
                     bossCommRepo.bookBossMeeting(
                         reason = desc,
@@ -403,40 +523,57 @@ class CommunityViewModel(
                     ).fold(
                         onSuccess = { res ->
                             if (res.booked) {
-                                "Meeting Confirm ho gayi hai (${res.requestCode}) — ${res.message}"
+                                StructuredActionOutcome(
+                                    message = "Meeting Fix ho gayi hai (${res.requestCode}) — ${res.message}",
+                                    replaceAiReply = false
+                                )
                             } else {
-                                val nextSlots = res.suggestedSlots.take(4).joinToString(", ") { it.displayLabel }
-                                if (nextSlots.isNotBlank()) {
-                                    "${res.message}\nAvailable slots: $nextSlots"
-                                } else {
-                                    res.message
+                                if (res.suggestedSlots.isNotEmpty()) {
+                                    _availableSlots.value = res.suggestedSlots
                                 }
+                                val nextSlots = res.suggestedSlots.take(4).joinToString(", ") { it.displayLabel }
+                                val friendlyFail = if (nextSlots.isNotBlank()) {
+                                    "Dost, woh wala slot abhi available nahi hai (${res.message}). Aap 10:00 AM se 4:00 PM ke beech in available slots me se koi time bataiye:\n$nextSlots"
+                                } else {
+                                    "Dost, ${res.message} Aap 10:00 AM se 4:00 PM ke beech koi aur achha sa time bataiye!"
+                                }
+                                StructuredActionOutcome(
+                                    message = friendlyFail,
+                                    replaceAiReply = true
+                                )
                             }
                         },
                         onFailure = { err ->
-                            extractFirestoreMessage(err, "Meeting slot book nahi ho saka.")
+                            StructuredActionOutcome(
+                                message = extractFirestoreMessage(err, "Meeting slot book nahi ho saka."),
+                                replaceAiReply = true
+                            )
                         }
                     )
                 }
             }
-            "CREATE_DIRECT_CHAT" -> createStructuredRequestText(BossRequestType.DIRECT_CHAT, aiResult.category, desc, refId)
-            "CREATE_VOICE_CALL" -> createStructuredRequestText(BossRequestType.VOICE_CALL, aiResult.category, desc, refId)
-            "CREATE_COMPLAINT" -> createStructuredRequestText(
-                BossRequestType.COMPLAINT,
-                aiResult.category.ifBlank { "Other" },
-                desc,
-                refId
+            "CREATE_DIRECT_CHAT" -> StructuredActionOutcome(createStructuredRequestText(BossRequestType.DIRECT_CHAT, aiResult.category, desc, refId))
+            "CREATE_VOICE_CALL" -> StructuredActionOutcome(createStructuredRequestText(BossRequestType.VOICE_CALL, aiResult.category, desc, refId))
+            "CREATE_COMPLAINT" -> StructuredActionOutcome(
+                createStructuredRequestText(
+                    BossRequestType.COMPLAINT,
+                    aiResult.category.ifBlank { "Other" },
+                    desc,
+                    refId
+                )
             )
-            "CREATE_SUGGESTION" -> createStructuredRequestText(
-                BossRequestType.SUGGESTION,
-                aiResult.category.ifBlank { "General feedback" },
-                desc,
-                refId
+            "CREATE_SUGGESTION" -> StructuredActionOutcome(
+                createStructuredRequestText(
+                    BossRequestType.SUGGESTION,
+                    aiResult.category.ifBlank { "General feedback" },
+                    desc,
+                    refId
+                )
             )
-            "CREATE_PERSONAL_HELP" -> createStructuredRequestText(BossRequestType.PERSONAL_HELP, aiResult.category, desc, refId)
-            "CREATE_BUSINESS_PROPOSAL" -> createStructuredRequestText(BossRequestType.BUSINESS_PROPOSAL, aiResult.category, desc, refId)
-            "CREATE_IMPORTANT_ISSUE" -> createStructuredRequestText(BossRequestType.IMPORTANT_ISSUE, aiResult.category, desc, refId)
-            else -> ""
+            "CREATE_PERSONAL_HELP" -> StructuredActionOutcome(createStructuredRequestText(BossRequestType.PERSONAL_HELP, aiResult.category, desc, refId))
+            "CREATE_BUSINESS_PROPOSAL" -> StructuredActionOutcome(createStructuredRequestText(BossRequestType.BUSINESS_PROPOSAL, aiResult.category, desc, refId))
+            "CREATE_IMPORTANT_ISSUE" -> StructuredActionOutcome(createStructuredRequestText(BossRequestType.IMPORTANT_ISSUE, aiResult.category, desc, refId))
+            else -> StructuredActionOutcome()
         }
     }
 

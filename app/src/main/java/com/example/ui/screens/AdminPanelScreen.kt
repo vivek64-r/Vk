@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import com.example.ai.GeminiDirectRestClient
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -1701,8 +1702,16 @@ private fun AdminSettingsAndAuditTab(
     var showAdminPass by remember { mutableStateOf(false) }
     var credError by remember { mutableStateOf<String?>(null) }
 
+    var geminiKeyInput by remember(settings.geminiApiKey) { mutableStateOf("") }
+    var showGeminiKey by remember { mutableStateOf(false) }
+    var geminiKeyStatusMsg by remember { mutableStateOf<String?>(null) }
+    var geminiKeyStatusOk by remember { mutableStateOf(true) }
+    var isTestingGeminiKey by remember { mutableStateOf(false) }
+    var isSavingGeminiKey by remember { mutableStateOf(false) }
+    val activeSavedKey = settings.geminiApiKey.ifBlank { GeminiDirectRestClient.currentRuntimeApiKey() }
+    val isAiKeyReady = GeminiDirectRestClient.isConfigured() || activeSavedKey.length >= 16
+
     val supabaseConnected = remember { SupabaseStorageHelper.isConfigured() }
-    val supabaseBucket = remember { SupabaseStorageHelper.resolvedBucket() }
 
     LazyColumn(
         contentPadding = PaddingValues(bottom = 24.dp),
@@ -1732,6 +1741,118 @@ private fun AdminSettingsAndAuditTab(
                         label = if (supabaseConnected) "Connected" else "Setup Needed",
                         tone = if (supabaseConnected) BadgeTone.SUCCESS else BadgeTone.WARNING
                     )
+                }
+            }
+        }
+
+        item {
+            SectionCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        ColorfulCircleIconBadge(
+                            icon = Icons.Filled.AutoAwesome,
+                            contentDescription = "Gemini AI Key",
+                            gradientColors = YteemIconGradients.GoldAmber,
+                            containerSize = 32.dp,
+                            iconSize = 18.dp
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Column {
+                            Text(
+                                "Gemini AI Key",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            if (activeSavedKey.isNotBlank()) {
+                                Text(
+                                    GeminiDirectRestClient.maskKeyForDisplay(activeSavedKey),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                    StatusPill(
+                        label = if (isAiKeyReady) "Active" else "Not Set",
+                        tone = if (isAiKeyReady) BadgeTone.SUCCESS else BadgeTone.WARNING
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = geminiKeyInput,
+                    onValueChange = {
+                        geminiKeyInput = it.trim().take(256)
+                        geminiKeyStatusMsg = null
+                    },
+                    label = { Text("Gemini / Vertex API Key") },
+                    placeholder = { Text("AQ.... or AIza...") },
+                    singleLine = true,
+                    visualTransformation = if (showGeminiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showGeminiKey = !showGeminiKey }) {
+                            Icon(
+                                imageVector = if (showGeminiKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                contentDescription = if (showGeminiKey) "Hide API key" else "Show API key"
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("admin_gemini_api_key_input")
+                )
+                if (!geminiKeyStatusMsg.isNullOrBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = geminiKeyStatusMsg ?: "",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = if (geminiKeyStatusOk) StatusSuccess else MaterialTheme.colorScheme.error
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            isTestingGeminiKey = true
+                            geminiKeyStatusMsg = null
+                            adminViewModel.testGeminiApiKey(geminiKeyInput) { ok, msg ->
+                                isTestingGeminiKey = false
+                                geminiKeyStatusOk = ok
+                                geminiKeyStatusMsg = msg
+                            }
+                        },
+                        enabled = !isTestingGeminiKey && (geminiKeyInput.length >= 16 || isAiKeyReady),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("admin_gemini_api_key_test_button")
+                    ) {
+                        Text(if (isTestingGeminiKey) "Testing..." else "Test")
+                    }
+                    Button(
+                        onClick = {
+                            isSavingGeminiKey = true
+                            geminiKeyStatusMsg = null
+                            adminViewModel.saveGeminiApiKey(geminiKeyInput, adminActor) { ok, msg ->
+                                isSavingGeminiKey = false
+                                geminiKeyStatusOk = ok
+                                geminiKeyStatusMsg = msg
+                                if (ok) geminiKeyInput = ""
+                            }
+                        },
+                        enabled = !isSavingGeminiKey && geminiKeyInput.length >= 16,
+                        modifier = Modifier
+                            .weight(1.4f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("admin_gemini_api_key_save_button")
+                    ) {
+                        Text(if (isSavingGeminiKey) "Saving..." else "Save Forever")
+                    }
                 }
             }
         }

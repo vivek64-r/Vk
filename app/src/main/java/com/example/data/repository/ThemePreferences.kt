@@ -16,6 +16,7 @@ class ThemePreferences(private val context: Context) {
     private val useSystemThemeKey = booleanPreferencesKey("use_system_theme")
     private val postDraftKey = stringPreferencesKey("post_draft_text")
     private val appliedLiveBundleVersionKey = intPreferencesKey("applied_live_bundle_version")
+    private val savedGeminiApiKeyPref = stringPreferencesKey("saved_gemini_api_key")
 
     val isDarkModeOverride: Flow<Boolean?> = context.dataStore.data.map { prefs ->
         val useSystem = prefs[useSystemThemeKey] ?: true
@@ -28,6 +29,10 @@ class ThemePreferences(private val context: Context) {
 
     val appliedLiveBundleVersion: Flow<Int> = context.dataStore.data.map { prefs ->
         (prefs[appliedLiveBundleVersionKey] ?: 1).coerceAtLeast(1)
+    }
+
+    val savedGeminiApiKey: Flow<String> = context.dataStore.data.map { prefs ->
+        prefs[savedGeminiApiKeyPref]?.trim() ?: ""
     }
 
     suspend fun setThemeMode(darkMode: Boolean?) {
@@ -50,6 +55,12 @@ class ThemePreferences(private val context: Context) {
     suspend fun setAppliedLiveBundleVersion(version: Int) {
         context.dataStore.edit { prefs ->
             prefs[appliedLiveBundleVersionKey] = version.coerceAtLeast(1)
+        }
+    }
+
+    suspend fun setSavedGeminiApiKey(apiKey: String) {
+        context.dataStore.edit { prefs ->
+            prefs[savedGeminiApiKeyPref] = apiKey.trim()
         }
     }
 }

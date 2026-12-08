@@ -11,7 +11,9 @@ import com.example.data.model.ReportStatus
 import com.example.data.model.SupportTicket
 import com.example.data.model.TicketStatus
 import com.example.data.model.UserProfile
+import com.example.ai.GeminiDirectRestClient
 import com.example.data.repository.FeedRepository
+import com.example.data.repository.ThemePreferences
 import com.example.data.repository.UserAndSettingsRepository
 import com.example.data.repository.extractFirestoreMessage
 import com.example.notifications.BroadcastMessage
@@ -28,7 +30,8 @@ import kotlinx.coroutines.launch
 
 class AdminViewModel(
     private val userRepo: UserAndSettingsRepository,
-    private val feedRepo: FeedRepository
+    private val feedRepo: FeedRepository,
+    private val themePreferences: ThemePreferences? = null
 ) : ViewModel() {
 
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
@@ -159,6 +162,53 @@ class AdminViewModel(
             userRepo.adminSaveGlobalSettings(settings, adminActor)
                 .onSuccess { _events.tryEmit("Global platform settings saved") }
                 .onFailure { _events.tryEmit(extractFirestoreMessage(it, "Settings save failed")) }
+        }
+    }
+
+    fun saveGeminiApiKey(
+        apiKey: String,
+        adminActor: UserProfile,
+        onResult: (ok: Boolean, message: String) -> Unit = { _, _ -> }
+    ) {
+        val clean = apiKey.trim()
+        if (clean.isNotEmpty() && !GeminiDirectRestClient.isConfigured(clean)) {
+            onResult(false, "Valid Gemini API Key darj karein (min 16 chars).")
+            return
+        }
+        viewModelScope.launch {
+            GeminiDirectRestClient.updateRuntimeApiKey(clean)
+            themePreferences?.setSavedGeminiApiKey(clean)
+            userRepo.adminSaveGeminiApiKey(clean, adminActor)
+                .onSuccess { syncedToCloud ->
+                    val msg = when {
+                        clean.isEmpty() -> "Custom AI key removed."
+                        syncedToCloud -> "AI API Key permanently saved (Cloud + All Users)!"
+                        else -> "AI Key saved on device! Run Section 12 SQL in Supabase to sync to all users."
+                    }
+                    _events.tryEmit(msg)
+                    onResult(true, msg)
+                }
+                .onFailure { err ->
+                    val msg = if (clean.isNotEmpty()) {
+                        "Saved locally! Cloud sync failed: ${extractFirestoreMessage(err, "Retry")}"
+                    } else {
+                        extractFirestoreMessage(err, "Failed to update AI key")
+                    }
+                    _events.tryEmit(msg)
+                    onResult(clean.isNotEmpty(), msg)
+                }
+        }
+    }
+
+    fun testGeminiApiKey(
+        apiKey: String,
+        onResult: (ok: Boolean, message: String) -> Unit
+    ) {
+        val effective = apiKey.trim().ifBlank { GeminiDirectRestClient.resolvedApiKey() }
+        viewModelScope.launch {
+            GeminiDirectRestClient.testApiKey(effective)
+                .onSuccess { msg -> onResult(true, msg) }
+                .onFailure { err -> onResult(false, err.message ?: "Connection failed") }
         }
     }
 

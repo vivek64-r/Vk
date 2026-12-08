@@ -2,11 +2,13 @@ package com.example.ai
 
 import com.example.BuildConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
 
 class GeminiHttpException(
@@ -73,10 +75,17 @@ object GeminiDirectRestClient {
     private const val GEMINI_DEV_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
     private const val VERTEX_EXPRESS_BASE_URL = "https://aiplatform.googleapis.com/v1/publishers/google/models"
 
-    fun resolvedApiKey(rawKey: String = BuildConfig.GEMINI_API_KEY): String = rawKey.trim()
+    @Volatile
+    private var runtimeApiKey: String = ""
 
-    fun isConfigured(rawKey: String = BuildConfig.GEMINI_API_KEY): Boolean {
-        val key = resolvedApiKey(rawKey)
+    fun updateRuntimeApiKey(key: String?) {
+        runtimeApiKey = key?.trim().orEmpty()
+    }
+
+    fun currentRuntimeApiKey(): String = runtimeApiKey
+
+    private fun isUsableKey(candidate: String): Boolean {
+        val key = candidate.trim()
         if (key.length < 16) return false
         val upper = key.uppercase()
         if (upper.contains("PLACEHOLDER") || upper.contains("YOUR_") || upper.contains("DEFAULT_VALUE")) {
@@ -85,10 +94,32 @@ object GeminiDirectRestClient {
         return true
     }
 
-    fun isVertexExpressKey(rawKey: String = BuildConfig.GEMINI_API_KEY): Boolean =
+    fun resolvedApiKey(rawKey: String? = null): String {
+        if (rawKey != null) return rawKey.trim()
+        val runtime = runtimeApiKey.trim()
+        if (isUsableKey(runtime)) return runtime
+        return BuildConfig.GEMINI_API_KEY.trim()
+    }
+
+    fun isConfigured(rawKey: String? = null): Boolean =
+        isUsableKey(resolvedApiKey(rawKey))
+
+    fun isVertexExpressKey(rawKey: String? = null): Boolean =
         resolvedApiKey(rawKey).startsWith("AQ.")
 
-    fun diagnosticStatus(rawKey: String = BuildConfig.GEMINI_API_KEY): String {
+    fun activeKeySource(): String = when {
+        isUsableKey(runtimeApiKey) -> "Admin Settings"
+        isUsableKey(BuildConfig.GEMINI_API_KEY) -> "Build Secrets"
+        else -> "Not Set"
+    }
+
+    fun maskKeyForDisplay(rawKey: String): String {
+        val clean = rawKey.trim()
+        if (clean.length <= 10) return if (clean.isEmpty()) "" else "••••••••"
+        return "${clean.take(6)}••••••••${clean.takeLast(4)}"
+    }
+
+    fun diagnosticStatus(rawKey: String? = null): String {
         val key = resolvedApiKey(rawKey)
         val buildTag = if (BuildConfig.DEBUG) "debug" else "release"
         val keyState = when {
@@ -100,6 +131,30 @@ object GeminiDirectRestClient {
         return "$buildTag/$keyState"
     }
 
+    suspend fun testApiKey(rawKey: String): Result<String> = withContext(Dispatchers.IO) {
+        val key = rawKey.trim()
+        if (!isUsableKey(key)) {
+            return@withContext Result.failure(IllegalArgumentException("Valid Gemini API Key darj karein (min 16 chars)."))
+        }
+        runCatching {
+            val response = generateStructuredJson(
+                modelName = "gemini-2.5-flash",
+                systemPrompt = "Reply with JSON {\"status\":\"OK\"}.",
+                userPrompt = "ping",
+                temperature = 0.0f,
+                maxOutputTokens = 64,
+                responseSchema = GeminiJsonSchema.obj(
+                    properties = mapOf("status" to GeminiJsonSchema.string("OK"))
+                ),
+                thinkingLevel = null,
+                timeoutMs = 12_000L,
+                apiKey = key
+            )
+            if (response.isBlank()) throw IOException("Empty response from AI")
+            if (isVertexExpressKey(key)) "Connected (Vertex Express)" else "Connected (Gemini API)"
+        }
+    }
+
     internal fun buildEndpointUrl(modelName: String, apiKey: String = ""): String {
         val base = if (isVertexExpressKey(apiKey)) VERTEX_EXPRESS_BASE_URL else GEMINI_DEV_BASE_URL
         return "$base/${modelName.trim()}:generateContent"
@@ -108,9 +163,13 @@ object GeminiDirectRestClient {
     internal fun resolveCandidateModels(requestedModel: String, apiKey: String): List<String> {
         val req = requestedModel.trim()
         val ordered = if (isVertexExpressKey(apiKey)) {
-            listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", req)
+            if (req == "gemini-2.5-flash") {
+                listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash")
+            } else {
+                listOf("gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash", req)
+            }
         } else {
-            listOf(req, "gemini-2.5-flash", "gemini-2.5-flash-lite")
+            listOf(req, "gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash")
         }
         return ordered.filter { it.isNotBlank() }.distinct()
     }
@@ -121,7 +180,8 @@ object GeminiDirectRestClient {
         temperature: Float,
         maxOutputTokens: Int,
         responseSchema: JSONObject?,
-        thinkingLevel: String?
+        thinkingLevel: String?,
+        thinkingBudget: Int? = null
     ): String {
         val generationConfig = JSONObject().apply {
             put("temperature", temperature.toDouble())
@@ -130,7 +190,12 @@ object GeminiDirectRestClient {
             if (responseSchema != null) {
                 put("responseSchema", responseSchema)
             }
-            if (!thinkingLevel.isNullOrBlank()) {
+            if (thinkingBudget != null) {
+                put(
+                    "thinkingConfig",
+                    JSONObject().put("thinkingBudget", thinkingBudget)
+                )
+            } else if (!thinkingLevel.isNullOrBlank()) {
                 put(
                     "thinkingConfig",
                     JSONObject().put("thinkingLevel", thinkingLevel.trim().uppercase())
@@ -214,23 +279,33 @@ object GeminiDirectRestClient {
         responseSchema: JSONObject?,
         thinkingLevel: String?,
         timeoutMs: Long,
-        apiKey: String = BuildConfig.GEMINI_API_KEY
+        apiKey: String? = null
     ): String = withContext(Dispatchers.IO) {
         val key = resolvedApiKey(apiKey)
         if (!isConfigured(key)) {
             throw IllegalStateException(
-                "GEMINI_API_KEY configure nahi hai. AI Studio ke Secrets panel mein GEMINI_API_KEY daalkar naya APK download karein."
+                "AI key missing hai (${diagnosticStatus(key)}). Admin Settings me Gemini API Key save karein."
             )
         }
 
         val candidates = resolveCandidateModels(modelName, key)
         var lastError: Exception? = null
+        val perCandidateTimeout = timeoutMs.coerceIn(12_000L, 35_000L)
+        val isVertex = isVertexExpressKey(key)
 
-        for (candidateModel in candidates) {
-            val effectiveThinking = if (candidateModel.startsWith("gemini-2.") || isVertexExpressKey(key)) {
-                null
-            } else {
-                thinkingLevel
+        for ((index, candidateModel) in candidates.withIndex()) {
+            val isGemini25Flash = candidateModel == "gemini-2.5-flash"
+            val isGemini25Lite = candidateModel.startsWith("gemini-2.5-flash-lite")
+            val isGemini20 = candidateModel.startsWith("gemini-2.0")
+            // gemini-2.5-flash-lite already has thinking disabled by default (0 overhead).
+            // Vertex AI v1 does not need thinkingConfig; only disable thinking on non-Vertex gemini-2.5-flash.
+            val effectiveThinkingBudget: Int? = when {
+                !isVertex && isGemini25Flash && (thinkingLevel == null || thinkingLevel.equals("MINIMAL", ignoreCase = true)) -> 0
+                else -> null
+            }
+            val effectiveThinkingLevel: String? = when {
+                isVertex || isGemini25Flash || isGemini25Lite || isGemini20 -> null
+                else -> thinkingLevel
             }
             try {
                 return@withContext executeWithAdaptiveRetry(
@@ -240,14 +315,32 @@ object GeminiDirectRestClient {
                     temperature = temperature,
                     maxOutputTokens = maxOutputTokens,
                     responseSchema = responseSchema,
-                    thinkingLevel = effectiveThinking,
-                    timeoutMs = timeoutMs,
+                    thinkingLevel = effectiveThinkingLevel,
+                    thinkingBudget = effectiveThinkingBudget,
+                    timeoutMs = perCandidateTimeout,
                     apiKey = key
                 )
             } catch (e: GeminiHttpException) {
                 lastError = e
-                // If model ID isn't available for this key/endpoint, try next candidate model
-                if (e.httpCode == 404) continue
+                val retryableHttp = e.httpCode in setOf(400, 404, 429, 500, 502, 503, 504)
+                if (retryableHttp && index < candidates.lastIndex) {
+                    delay(200L)
+                    continue
+                }
+                throw e
+            } catch (e: SocketTimeoutException) {
+                lastError = e
+                if (index < candidates.lastIndex) {
+                    delay(200L)
+                    continue
+                }
+                throw e
+            } catch (e: IOException) {
+                lastError = e
+                if (index < candidates.lastIndex) {
+                    delay(200L)
+                    continue
+                }
                 throw e
             }
         }
@@ -262,36 +355,74 @@ object GeminiDirectRestClient {
         maxOutputTokens: Int,
         responseSchema: JSONObject?,
         thinkingLevel: String?,
+        thinkingBudget: Int?,
         timeoutMs: Long,
         apiKey: String
     ): String {
         val primaryBase = if (isVertexExpressKey(apiKey)) VERTEX_EXPRESS_BASE_URL else GEMINI_DEV_BASE_URL
         val alternateBase = if (isVertexExpressKey(apiKey)) GEMINI_DEV_BASE_URL else VERTEX_EXPRESS_BASE_URL
+        val primaryEndpoint = "$primaryBase/${modelName.trim()}:generateContent"
 
         return try {
             executeRequest(
-                endpoint = "$primaryBase/${modelName.trim()}:generateContent",
+                endpoint = primaryEndpoint,
                 systemPrompt = systemPrompt,
                 userPrompt = userPrompt,
                 temperature = temperature,
                 maxOutputTokens = maxOutputTokens,
                 responseSchema = responseSchema,
                 thinkingLevel = thinkingLevel,
+                thinkingBudget = thinkingBudget,
                 timeoutMs = timeoutMs,
                 apiKey = apiKey
             )
         } catch (e: GeminiHttpException) {
-            val lower = e.message.lowercase()
             when {
-                e.httpCode == 400 && !thinkingLevel.isNullOrBlank() && lower.contains("thinking") -> {
+                // Any HTTP 400 with thinkingConfig set -> retry immediately without thinkingConfig
+                e.httpCode == 400 && (!thinkingLevel.isNullOrBlank() || thinkingBudget != null) -> {
+                    try {
+                        executeRequest(
+                            endpoint = primaryEndpoint,
+                            systemPrompt = systemPrompt,
+                            userPrompt = userPrompt,
+                            temperature = temperature,
+                            maxOutputTokens = maxOutputTokens,
+                            responseSchema = responseSchema,
+                            thinkingLevel = null,
+                            thinkingBudget = null,
+                            timeoutMs = timeoutMs,
+                            apiKey = apiKey
+                        )
+                    } catch (e2: GeminiHttpException) {
+                        if (e2.httpCode == 400 && responseSchema != null) {
+                            executeRequest(
+                                endpoint = primaryEndpoint,
+                                systemPrompt = systemPrompt,
+                                userPrompt = userPrompt,
+                                temperature = temperature,
+                                maxOutputTokens = maxOutputTokens,
+                                responseSchema = null,
+                                thinkingLevel = null,
+                                thinkingBudget = null,
+                                timeoutMs = timeoutMs,
+                                apiKey = apiKey
+                            )
+                        } else {
+                            throw e2
+                        }
+                    }
+                }
+                // Any HTTP 400 with strict responseSchema -> retry in JSON MIME mode without schema
+                e.httpCode == 400 && responseSchema != null -> {
                     executeRequest(
-                        endpoint = "$primaryBase/${modelName.trim()}:generateContent",
+                        endpoint = primaryEndpoint,
                         systemPrompt = systemPrompt,
                         userPrompt = userPrompt,
                         temperature = temperature,
                         maxOutputTokens = maxOutputTokens,
-                        responseSchema = responseSchema,
+                        responseSchema = null,
                         thinkingLevel = null,
+                        thinkingBudget = null,
                         timeoutMs = timeoutMs,
                         apiKey = apiKey
                     )
@@ -306,6 +437,7 @@ object GeminiDirectRestClient {
                         maxOutputTokens = maxOutputTokens,
                         responseSchema = responseSchema,
                         thinkingLevel = null,
+                        thinkingBudget = null,
                         timeoutMs = timeoutMs,
                         apiKey = apiKey
                     )
@@ -323,6 +455,7 @@ object GeminiDirectRestClient {
         maxOutputTokens: Int,
         responseSchema: JSONObject?,
         thinkingLevel: String?,
+        thinkingBudget: Int?,
         timeoutMs: Long,
         apiKey: String
     ): String {
@@ -332,17 +465,19 @@ object GeminiDirectRestClient {
             temperature = temperature,
             maxOutputTokens = maxOutputTokens,
             responseSchema = responseSchema,
-            thinkingLevel = thinkingLevel
+            thinkingLevel = thinkingLevel,
+            thinkingBudget = thinkingBudget
         )
 
         val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
-            connectTimeout = minOf(timeoutMs, 10_000L).toInt().coerceAtLeast(3_000)
-            readTimeout = timeoutMs.toInt().coerceAtLeast(5_000)
+            connectTimeout = minOf(timeoutMs, 10_000L).toInt().coerceAtLeast(4_000)
+            readTimeout = timeoutMs.toInt().coerceIn(10_000, 35_000)
             doOutput = true
             useCaches = false
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
             setRequestProperty("Accept", "application/json")
+            setRequestProperty("Connection", "close")
             setRequestProperty("x-goog-api-key", apiKey)
         }
 

@@ -65,9 +65,15 @@ class ExampleRobolectricTest {
       GeminiDirectRestClient.buildEndpointUrl("gemini-2.5-flash", "AQ.Ab8RN6TestFakeVertexExpressKey123456")
     )
     assertEquals(
-      listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3.5-flash-lite"),
+      listOf("gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash", "gemini-3.5-flash-lite"),
       GeminiDirectRestClient.resolveCandidateModels("gemini-3.5-flash-lite", "AQ.Ab8RN6TestFakeVertexExpressKey123456")
     )
+
+    GeminiDirectRestClient.updateRuntimeApiKey("AQ.Ab8RN6RuntimeAdminKeyValue123456789")
+    assertEquals("AQ.Ab8RN6RuntimeAdminKeyValue123456789", GeminiDirectRestClient.resolvedApiKey())
+    assertEquals("Admin Settings", GeminiDirectRestClient.activeKeySource())
+    assertEquals("AQ.Ab8••••••••6789", GeminiDirectRestClient.maskKeyForDisplay("AQ.Ab8RN6RuntimeAdminKeyValue123456789"))
+    GeminiDirectRestClient.updateRuntimeApiKey("")
 
     val schema = GeminiJsonSchema.obj(
       properties = mapOf(
@@ -91,6 +97,22 @@ class ExampleRobolectricTest {
     assertEquals("MINIMAL", genCfg.getJSONObject("thinkingConfig").getString("thinkingLevel"))
     assertEquals(1, genCfg.getJSONObject("responseSchema").getJSONArray("required").length())
     assertEquals("reply", genCfg.getJSONObject("responseSchema").getJSONArray("required").getString(0))
+
+    val fastReqJson = JSONObject(
+      GeminiDirectRestClient.buildRequestBody(
+        systemPrompt = "System",
+        userPrompt = "Hi",
+        temperature = 0.4f,
+        maxOutputTokens = 1024,
+        responseSchema = schema,
+        thinkingLevel = null,
+        thinkingBudget = 0
+      )
+    )
+    assertEquals(
+      0,
+      fastReqJson.getJSONObject("generationConfig").getJSONObject("thinkingConfig").getInt("thinkingBudget")
+    )
 
     val rawResponse = """
       {

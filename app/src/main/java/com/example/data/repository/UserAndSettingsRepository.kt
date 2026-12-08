@@ -616,6 +616,55 @@ class UserAndSettingsRepository(
     }
 
     /**
+     * Permanently saves the Admin-configured Gemini API key to Supabase `yteem_settings`
+     * so both Boss AI and every user's Yteem Helper work automatically without APK rebuilds.
+     * Returns `true` when synced to Cloud, or `false` if the `gemini_api_key` SQL column
+     * has not been added yet (caller still keeps local DataStore copy active).
+     */
+    suspend fun adminSaveGeminiApiKey(
+        apiKey: String,
+        adminActor: UserProfile
+    ): Result<Boolean> = try {
+        val actorUid = client.requireUid()
+        val cleanKey = apiKey.trim().take(256)
+        try {
+            client.update(
+                table = "yteem_settings",
+                queryParams = listOf("id" to "eq.$SETTINGS_DOC_ID"),
+                body = JSONObject().apply {
+                    put("gemini_api_key", cleanKey)
+                    put("updated_at", AppTimestamp.now().toIsoString())
+                }
+            )
+            client.insert(
+                "yteem_audit_logs",
+                JSONObject().apply {
+                    put("actor_uid", actorUid)
+                    put("actor_name", adminActor.fullName.ifBlank { "Admin" }.take(80))
+                    put("action", "UPDATE_AI_API_KEY")
+                    put("target_type", "SETTINGS")
+                    put("target_id", SETTINGS_DOC_ID)
+                    put("details", if (cleanKey.isBlank()) "Cleared custom Gemini API key" else "Updated persistent Gemini API key")
+                }
+            )
+            client.notifyDataChanged()
+            Result.success(true)
+        } catch (e: SupabaseException) {
+            val lower = e.message.lowercase()
+            if (e.httpCode == 400 && (lower.contains("gemini_api_key") || lower.contains("pgrst204") || lower.contains("column"))) {
+                Result.success(false)
+            } else {
+                throw e
+            }
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.WRITE, "yteem_settings/$SETTINGS_DOC_ID/gemini_api_key")
+        Result.failure(e)
+    }
+
+    /**
      * Executes a real 4-stage live in-app content & configuration sync against Supabase,
      * emitting accurate progress callbacks and triggering immediate refresh across all active screens.
      */
